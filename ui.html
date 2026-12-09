@@ -3,496 +3,217 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GPU Dispatcher — Monitor</title>
+<title>GPU-диспетчер — очереди очередей</title>
 <style>
-  :root{
-    --bg:#0a0e13;
-    --panel:#111820;
-    --panel2:#0d131a;
-    --line:#1d2833;
-    --line2:#26333f;
-    --txt:#c9d6e3;
-    --dim:#6d7f92;
-    --cyan:#3ad2da;
-    --magenta:#ff4d9d;
-    --amber:#ffb547;
-    --green:#4ade80;
-    --red:#ff5c5c;
-    --violet:#a78bfa;
-  }
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{
-    margin:0;padding:14px;
-    background:
-      radial-gradient(1100px 620px at 50% -12%, #14222e 0%, #0a0e13 62%),
-      var(--bg);
-    color:var(--txt);
-    font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    font-size:13px;
-    min-height:100vh;
-  }
-
-  /* ---------- HEADER ---------- */
-  .topbar{
-    display:flex;align-items:center;gap:14px;
-    padding:10px 14px;margin-bottom:12px;
-    background:linear-gradient(180deg,#121a23,#0e141b);
-    border:1px solid var(--line);border-radius:12px;
-  }
-  .logo{
-    display:flex;align-items:center;gap:9px;
-    font-weight:700;letter-spacing:.5px;font-size:14px;
-  }
-  .logo .dot{
-    width:9px;height:9px;border-radius:50%;
-    background:var(--green);box-shadow:0 0 10px var(--green);
-    animation:pulse 1.8s infinite;
-  }
-  @keyframes pulse{50%{opacity:.35}}
-  .logo small{color:var(--dim);font-weight:500;letter-spacing:0}
-
-  .stats{display:flex;gap:8px;margin-left:auto}
-  .stat{
-    background:var(--panel2);border:1px solid var(--line);
-    border-radius:8px;padding:5px 11px;
-    font-size:11px;color:var(--dim);display:flex;gap:8px;align-items:center;
-  }
-  .stat b{color:var(--txt);font-variant-numeric:tabular-nums;font-size:12px}
-
-  /* ---------- MAIN GRID ---------- */
-  .main{
-    display:grid;
-    grid-template-columns: 196px 176px minmax(340px,1fr) 176px 196px;
-    gap:12px;
-    align-items:start;
-  }
-  .col{display:flex;flex-direction:column;gap:12px}
-
-  .card{
-    background:linear-gradient(180deg,#121a23,#0e141b);
-    border:1px solid var(--line);
-    border-radius:12px;
-    padding:11px;
-  }
-  .card-title{
-    font-size:10px;letter-spacing:1.4px;text-transform:uppercase;
-    color:var(--dim);margin-bottom:9px;display:flex;justify-content:space-between;
-  }
-  .card-title span{color:var(--line2)}
-
-  /* ---------- GPU CARD ART ---------- */
-  .gpu{
-    background:linear-gradient(180deg,#121a23,#0e141b);
-    border:1px solid var(--line);border-radius:12px;
-    padding:11px;position:relative;overflow:hidden;
-  }
-  .gpu::before{
-    content:"";position:absolute;inset:-40% -60%;
-    background:radial-gradient(closest-side, var(--accent) 0%, transparent 70%);
-    opacity:.10;pointer-events:none;
-  }
-  .gpu.g1{--accent:var(--cyan)}
-  .gpu.g2{--accent:var(--magenta)}
-
-  .gpu-head{
-    display:flex;justify-content:space-between;align-items:baseline;
-    margin-bottom:9px;position:relative;
-  }
-  .gpu-name{font-size:12px;font-weight:700;letter-spacing:.3px}
-  .gpu-role{font-size:9.5px;color:var(--dim);letter-spacing:.8px;text-transform:uppercase}
-
-  .gpu-art{
-    position:relative;
-    height:62px;border-radius:8px;
-    background:
-      linear-gradient(180deg,#1b2733,#121b24);
-    border:1px solid #22303c;
-    display:flex;align-items:center;justify-content:center;gap:14px;
-    box-shadow:inset 0 1px 0 #2b3a48, 0 6px 16px -8px #000;
-  }
-  .gpu-art::after{
-    content:"";position:absolute;inset:0;border-radius:8px;
-    border:1px solid transparent;
-    box-shadow:inset 0 0 22px -12px var(--accent);
-    pointer-events:none;
-  }
-  .fan{
-    width:40px;height:40px;border-radius:50%;
-    background:repeating-conic-gradient(from 0deg,#26343f 0deg 16deg,#141d25 16deg 32deg);
-    box-shadow:inset 0 0 0 3px #0d131a, inset 0 0 0 4px #1e2a35;
-    position:relative;
-    animation:spin 2.6s linear infinite;
-  }
-  .fan::after{
-    content:"";position:absolute;inset:50% auto auto 50%;
-    width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;
-    background:radial-gradient(circle at 35% 30%,#3d4f5e,#151d25);
-    box-shadow:0 0 6px rgba(0,0,0,.7);
-  }
-  .gpu.idle .fan{animation-play-state:paused;opacity:.45}
-  @keyframes spin{to{transform:rotate(360deg)}}
-
-  /* progress under gpu */
-  .gpuline{
-    display:flex;justify-content:space-between;font-size:10px;color:var(--dim);
-    margin:9px 0 4px;font-variant-numeric:tabular-nums;
-  }
-  .gpuline b{color:var(--txt);font-weight:600}
-  .bar{height:6px;border-radius:6px;background:#0b1117;overflow:hidden;border:1px solid #1a242e}
-  .bar > i{
-    display:block;height:100%;width:0;border-radius:6px;
-    background:linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
-    box-shadow:0 0 10px -2px var(--accent);
-    transition:width .6s ease;
-  }
-
-  /* running task under gpu */
-  .running{
-    margin-top:10px;border-radius:9px;padding:8px 9px;
-    background:color-mix(in srgb, var(--accent) 9%, #0d131a);
-    border:1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-    box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent),
-               0 0 18px -8px var(--accent);
-  }
-  .running .r-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
-  .running .r-model{font-size:11.5px;font-weight:700;color:#fff}
-  .running .r-task{font-size:10px;color:var(--dim);margin-top:2px;font-family:ui-monospace,monospace}
-  .chip{
-    font-size:9px;padding:2px 6px;border-radius:5px;letter-spacing:.6px;
-    text-transform:uppercase;font-weight:700;
-    background:color-mix(in srgb, var(--accent) 22%, transparent);
-    color:var(--accent);border:1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-    white-space:nowrap;
-  }
-
-  /* ---------- MODEL POOL ---------- */
-  .models{display:flex;flex-direction:column;gap:6px}
-  .model{
-    display:flex;align-items:center;gap:8px;
-    padding:7px 9px;border-radius:8px;
-    background:var(--panel2);border:1px solid var(--line);
-    font-size:11.5px;color:#9fb0c0;position:relative;
-    transition:.18s;
-  }
-  .model .bar-l{width:3px;height:16px;border-radius:2px;background:#25323e;flex:0 0 auto}
-  .model .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .model .tag{font-size:9px;color:#4d5e6e;font-family:ui-monospace,monospace}
-
-  .model.active{
-    color:#fff;font-weight:600;
-    background:color-mix(in srgb, var(--accent) 13%, #0d131a);
-    border-color:color-mix(in srgb, var(--accent) 55%, transparent);
-    box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent),
-               0 0 16px -6px var(--accent);
-  }
-  .model.active .bar-l{background:var(--accent);box-shadow:0 0 8px var(--accent)}
-  .model.active .tag{color:var(--accent)}
-  .model.active::after{
-    content:"";position:absolute;right:8px;top:50%;width:6px;height:6px;
-    margin-top:-3px;border-radius:50%;background:var(--accent);
-    box-shadow:0 0 8px var(--accent);animation:pulse 1.4s infinite;
-  }
-  .model.loading{border-color:color-mix(in srgb, var(--amber) 45%, transparent);color:var(--amber)}
-
-  /* ---------- CENTER TASKS ---------- */
-  .tasks-card{padding:0;overflow:hidden}
-  .tasks-head{
-    display:grid;grid-template-columns:1fr 74px 88px 96px;
-    gap:8px;padding:10px 12px;
-    font-size:9.5px;letter-spacing:1.3px;text-transform:uppercase;color:var(--dim);
-    background:#0d131a;border-bottom:1px solid var(--line);
-  }
-  .tasks-head div:last-child{text-align:right}
-  .tasks{max-height:430px;overflow:auto}
-  .tasks::-webkit-scrollbar{width:8px}
-  .tasks::-webkit-scrollbar-thumb{background:#1d2833;border-radius:8px}
-
-  .task{
-    display:grid;grid-template-columns:1fr 74px 88px 96px;
-    gap:8px;align-items:center;
-    padding:10px 12px;border-bottom:1px solid #141d26;
-    font-size:12px;transition:.15s;
-  }
-  .task:hover{background:#101922}
-  .task .t-name{display:flex;align-items:center;gap:9px;min-width:0}
-  .task .t-idx{
-    font-family:ui-monospace,monospace;font-size:10px;color:#4a5a69;
-    min-width:26px;
-  }
-  .task .t-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .task .t-sub{font-size:10px;color:var(--dim);font-family:ui-monospace,monospace}
-  .task .t-time{
-    font-family:ui-monospace,monospace;font-size:11px;color:#9db0c2;
-    font-variant-numeric:tabular-nums;
-  }
-  .task .t-time small{color:#4a5a69}
-  .empty{padding:14px 12px;color:#4a5a69;font-size:11px}
-
-  /* priority badge */
-  .pri{
-    display:inline-flex;align-items:center;gap:6px;
-    font-family:ui-monospace,monospace;font-size:10.5px;font-weight:700;
-    padding:3px 7px;border-radius:6px;letter-spacing:.5px;
-    border:1px solid;
-  }
-  .pri .wbar{width:16px;height:3px;border-radius:3px;background:currentColor;opacity:.35}
-  .p10{color:#4ade80;background:rgba(74,222,128,.09);border-color:rgba(74,222,128,.3)}
-  .p20{color:#60a5fa;background:rgba(96,165,250,.09);border-color:rgba(96,165,250,.3)}
-  .p30{color:#ffb547;background:rgba(255,181,71,.09);border-color:rgba(255,181,71,.3)}
-  .p40{color:#ff8a3d;background:rgba(255,138,61,.10);border-color:rgba(255,138,61,.35)}
-  .p50{color:#ff5c5c;background:rgba(255,92,92,.10);border-color:rgba(255,92,92,.38)}
-
-  .assign{
-    text-align:right;font-size:10px;font-family:ui-monospace,monospace;
-    color:var(--dim);
-  }
-  .assign .g{
-    display:inline-block;padding:2px 7px;border-radius:5px;font-weight:700;
-    font-size:9.5px;letter-spacing:.5px;
-  }
-  .g1b{color:var(--cyan);background:rgba(58,210,218,.1);border:1px solid rgba(58,210,218,.32)}
-  .g2b{color:var(--magenta);background:rgba(255,77,157,.1);border:1px solid rgba(255,77,157,.32)}
-  .gqb{color:#7b8ea0;background:rgba(123,142,160,.08);border:1px solid rgba(123,142,160,.25)}
-
-  /* ---------- BOTTOM ---------- */
-  .bottom{
-    display:grid;grid-template-columns:1.25fr 1fr;
-    gap:12px;margin-top:12px;
-  }
-  .log{
-    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
-    line-height:1.75;max-height:168px;overflow:auto;padding-right:4px;
-  }
-  .log::-webkit-scrollbar{width:8px}
-  .log::-webkit-scrollbar-thumb{background:#1d2833;border-radius:8px}
-  .log .ln{display:flex;gap:9px;white-space:nowrap}
-  .log .ts{color:#43525f}
-  .log .op{width:66px;flex:0 0 auto;font-weight:700;letter-spacing:.4px}
-  .op.dispatch{color:var(--cyan)}
-  .op.release{color:var(--green)}
-  .op.preempt{color:var(--amber)}
-  .op.queue{color:#7b8ea0}
-  .op.error{color:var(--red)}
-  .log .msg{color:#93a5b6;overflow:hidden;text-overflow:ellipsis}
-  .cursor{display:inline-block;width:7px;height:12px;background:var(--cyan);
-    vertical-align:-1px;animation:blink 1.1s steps(1) infinite}
-  @keyframes blink{50%{opacity:0}}
-
-  .hist{display:flex;flex-direction:column;gap:5px;max-height:168px;overflow:auto;padding-right:4px}
-  .hist::-webkit-scrollbar{width:8px}
-  .hist::-webkit-scrollbar-thumb{background:#1d2833;border-radius:8px}
-  .hrow{
-    display:grid;grid-template-columns:1fr 62px 52px 46px;
-    gap:8px;align-items:center;font-size:11px;
-    padding:6px 8px;border-radius:7px;background:#0d131a;border:1px solid #182129;
-  }
-  .hrow .h-name{color:#a9bccd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .hrow .h-name em{color:#5c6e7f;font-style:normal;font-family:ui-monospace,monospace;font-size:10px}
-  .hrow .h-gpu{font-family:ui-monospace,monospace;font-size:9.5px;font-weight:700;text-align:center}
-  .hrow .h-dur{font-family:ui-monospace,monospace;font-size:10px;color:#71838f;text-align:right}
-  .hrow .h-st{font-size:9px;text-align:center;letter-spacing:.6px;font-weight:700;text-transform:uppercase}
-  .ok{color:var(--green)}
-  .fail{color:var(--red)}
-  .cancel{color:var(--amber)}
-
-  .legend{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-  .legend .pri{font-size:9px;padding:2px 5px}
+:root{--bg:#0a0a0a;--panel:#111827;--panel2:#0d1420;--ink:#e5e7eb;--dim:#6b7280;
+--hot:#7dd3fc;--warm:#fbbf24;--idle:#4b5563;--green:#34d399;--red:#f87171;--cyan:#38bdf8;--fuchsia:#e879f9;
+--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:13px;
+background-image:radial-gradient(1px 1px at 20% 30%,#1f2937 50%,transparent 51%),radial-gradient(1px 1px at 70% 60%,#1f2937 50%,transparent 51%);background-size:36px 36px}
+header{position:sticky;top:0;z-index:9;background:var(--bg);border-bottom:1px solid #1f2937;padding:12px 16px;display:flex;gap:10px;align-items:baseline}
+header b{font-size:15px;letter-spacing:.4px}
+header span{color:var(--dim);font-family:var(--mono);font-size:11px}
+header .dot{width:8px;height:8px;border-radius:50%;background:var(--green);align-self:center}
+header .dot.down{background:var(--red)}
+main{display:grid;grid-template-columns:226px 240px minmax(300px,1fr) 190px 208px;gap:12px;padding:12px 16px;align-items:start}
+h2{margin:0 0 8px;font-size:10.5px;font-weight:600;letter-spacing:1.6px;text-transform:uppercase;color:var(--dim)}
+.panel{background:var(--panel);border:1px solid #1f2937;border-radius:12px;padding:12px}
+.gpu-card{margin-bottom:10px}
+.gpu-card.idle{opacity:.55}
+.gpu-card.paused{opacity:.45;filter:saturate(.4)}
+.gpu-head{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px}
+.gpu-head b{font-size:12.5px}
+.gpu-head .model-now{color:var(--hot);font-family:var(--mono);font-size:10.5px}
+.fan{margin-left:auto;display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;color:var(--warm)}
+.blades{display:inline-block;font-style:normal;font-size:13px;color:var(--cyan);animation:spin 1s linear infinite;animation-play-state:paused}
+.gpu-card.run .blades{animation-play-state:running}
+@keyframes spin{to{transform:rotate(360deg)}}
+.gauge{height:14px;border:1px solid #374151;border-radius:4px;display:flex;overflow:hidden;margin-bottom:3px}
+.gauge .seg{height:100%}
+.gauge .hot{background:var(--hot)}.gauge .warm{background:var(--warm)}.gauge .idle{background:var(--idle)}
+.gauge .run{background:var(--green)}.gauge .paused{background:var(--red)}
+.vram{height:9px;background:#1f2937;border-radius:3px;overflow:hidden;margin-bottom:2px}
+.vram>div{height:100%;background:linear-gradient(90deg,var(--green),var(--warm) 70%,var(--red))}
+.gl{display:flex;justify-content:space-between;color:var(--dim);font-size:11px;font-family:var(--mono);margin-bottom:6px}
+.model{display:flex;gap:0;align-items:stretch;border:1px solid rgba(75,85,99,.5);border-radius:9px;
+padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
+.model .bar-l{width:5px;flex:0 0 5px;background:transparent}
+.model.hot .bar-l{background:var(--hot)}.model.warm .bar-l{background:var(--warm)}.model.idle .bar-l{background:var(--idle)}
+.model.hot{background:rgba(125,211,252,.09)}
+.model.run{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.5)}
+.model .m-wrap{flex:1;min-width:0;padding:7px 9px 8px 8px}
+.model .nm{font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.model .sub{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.model.run .sub b{color:var(--green)}
+.model.hot .sub b{color:var(--hot)}
+.model.idle .nm{color:var(--dim)}
+.model.suspend{background:rgba(248,113,113,.07);border-color:rgba(248,113,113,.45)}
+.model.suspend .bar-l{background:var(--red)}
+.model.suspend .nm,.model.suspend .sub b{color:var(--red)}
+.model.warm{background:rgba(251,191,36,.10)}
+.task{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed #1f2937}
+.task:last-child{border:none}
+.t-idx{font-family:var(--mono);font-size:10.5px;color:var(--dim);min-width:38px}
+.t-idx.run{color:var(--green)}
+.t-track{flex:1;height:7px;background:#1f2937;border-radius:3px;overflow:hidden}
+.t-track>div{height:100%;background:var(--cyan);transition:width .5s}
+.t-track.queued>div{background:repeating-linear-gradient(45deg,#6b7280 0 4px,#4b5563 4px 8px)}
+.t-meta{font-family:var(--mono);font-size:10.5px;color:var(--dim);min-width:150px;text-align:right}
+.hist{margin-top:10px;border-top:1px solid #1f2937;padding-top:6px}
+.hist-row{display:flex;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--dim);padding:2.5px 0}
+.hist-row b{color:var(--dim);min-width:40px}
+.hist-row .h-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.hist-row .h-dur{min-width:52px;text-align:right}
+.hist-row.ok .h-dur{color:var(--green)}
+.hist-row.fail .h-dur{color:var(--red)}
+.hist-row .h-t{min-width:58px}
+.eta-box{font-family:var(--mono);font-size:12px;color:var(--warm);padding:8px;background:var(--panel2);border:1px solid #374151;border-radius:8px;margin-top:8px}
+.prio-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.prio-legend span{font-family:var(--mono);font-size:10px;color:var(--dim);border:1px solid #374151;border-radius:4px;padding:2px 6px}
+.prio-legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px}
+.log{font-family:var(--mono);font-size:11px;color:#9ca3af;background:var(--panel2);border:1px solid #1f2937;border-radius:10px;padding:10px;line-height:1.6;max-height:460px;overflow-y:auto}
+.log div{white-space:pre-wrap}
+.badge{font-family:var(--mono);font-size:10.5px;border:1px solid #374151;border-radius:4px;padding:2px 6px;color:var(--warm)}
+@media (max-width:1500px){main{grid-template-columns:1fr 1fr}.log-panel{grid-column:1/-1}}
 </style>
 </head>
 <body>
-
-<div class="topbar">
-  <div class="logo">
-    <span class="dot"></span>
-    GPU&nbsp;DISPATCHER
-    <small>/ vision-box · monitor</small>
-  </div>
-  <div class="stats" id="stats"></div>
-</div>
-
-<div class="main">
-
-  <div class="col">
-    <div class="gpu g1" id="gpuBox0">
-      <div class="gpu-head">
-        <div class="gpu-name" id="gpuName0">GPU 0</div>
-        <div class="gpu-role">GPU&nbsp;0 · 6700</div>
-      </div>
-      <div class="gpu-art"><div class="fan"></div><div class="fan"></div></div>
-      <div class="gpuline"><span>VRAM</span><span id="vram0"></span></div>
-      <div class="bar"><i id="vbar0"></i></div>
-      <div class="gpuline"><span>Util</span><span id="util0"></span></div>
-      <div class="bar"><i id="ubar0"></i></div>
-      <div class="running" id="run0" style="display:none">
-        <div class="r-top"><div class="r-model" id="runModel0"></div><div class="chip">running</div></div>
-        <div class="r-task" id="runTask0"></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="col">
-    <div class="card" style="--accent:var(--cyan)">
-      <div class="card-title">Пул моделей <span id="pool0n">0</span></div>
-      <div class="models" id="pool0"></div>
-    </div>
-  </div>
-
-  <div class="col">
-    <div class="card tasks-card">
-      <div class="tasks-head">
-        <div>Задача</div>
-        <div>Время</div>
-        <div>Приоритет</div>
-        <div>Назначение</div>
-      </div>
-      <div class="tasks" id="tasks"></div>
-    </div>
-    <div class="legend">
-      <span class="pri p10">10 · service</span>
-      <span class="pri p20">20 · chat</span>
-      <span class="pri p30">30 · tts</span>
-      <span class="pri p40">40 · vision</span>
-      <span class="pri p50">50 · image</span>
-    </div>
-  </div>
-
-  <div class="col">
-    <div class="card" style="--accent:var(--magenta)">
-      <div class="card-title">Пул моделей <span id="pool1n">0</span></div>
-      <div class="models" id="pool1"></div>
-    </div>
-  </div>
-
-  <div class="col">
-    <div class="gpu g2" id="gpuBox1">
-      <div class="gpu-head">
-        <div class="gpu-name" id="gpuName1">GPU 1</div>
-        <div class="gpu-role">GPU&nbsp;1 · 480</div>
-      </div>
-      <div class="gpu-art"><div class="fan"></div><div class="fan"></div></div>
-      <div class="gpuline"><span>VRAM</span><span id="vram1"></span></div>
-      <div class="bar"><i id="vbar1"></i></div>
-      <div class="gpuline"><span>Util</span><span id="util1"></span></div>
-      <div class="bar"><i id="ubar1"></i></div>
-      <div class="running" id="run1" style="display:none">
-        <div class="r-top"><div class="r-model" id="runModel1"></div><div class="chip">running</div></div>
-        <div class="r-task" id="runTask1"></div>
-      </div>
-    </div>
-  </div>
-
-</div>
-
-<div class="bottom">
-  <div class="card">
-    <div class="card-title">Лог обращений к диспетчеру <span>live</span></div>
-    <div class="log" id="log"></div>
-  </div>
-  <div class="card">
-    <div class="card-title">История задач <span>последние 9</span></div>
-    <div class="hist" id="hist"></div>
+<header><div class="dot" id="hb"></div><b>GPU-диспетчер</b>
+<span id="hstat">–</span><span id="hsub"></span>
+<span class="badge" id="badge">–</span></header>
+<main>
+<div>
+  <div class="panel gpu-card" id="g0"></div>
+  <div class="panel gpu-card" id="g1"></div>
+  <div class="panel"><h2>Пороговая логика</h2>
+    <div class="gl"><span>разрыв порогов = буфер</span><span>eta = остаток + тип</span></div>
+    <div class="gl"><span>img_fast: penalty ×1.5</span><span>compress: penalty 10000</span></div>
+    <div class="gl"><span>compress-fb 90s → облако</span><span>vision-fb 25s → облако</span></div>
+    <div class="gl"><span>tts-fb 25s → edge</span><span>img-fb 300s → облако</span></div>
   </div>
 </div>
-
+<div class="panel">
+  <h2>Пул моделей · <span style="text-transform:none">состояния сейчас</span></h2>
+  <div id="pool"></div>
+</div>
+<div class="panel">
+  <h2>Задачи · очередь и работа</h2>
+  <div id="tasks"><div class="t-meta">нет задач</div></div>
+  <div class="prio-legend">
+    <span><i style="background:#a5f3fc"></i><b>10</b> compress</span>
+    <span><i style="background:#67e8f9"></i><b>20</b> vision</span>
+    <span><i style="background:#22d3ee"></i><b>25</b> mem0_ext</span>
+    <span><i style="background:#7dd3fc"></i><b>30</b> tts</span>
+    <span><i style="background:#93c5fd"></i><b>50</b> image</span>
+  </div>
+  <div class="eta-box" id="eta">–</div>
+  <div class="hist" id="hist"></div>
+</div>
+<div class="panel">
+  <h2>Место под загрузку</h2>
+  <div id="slots"></div>
+</div>
+<div class="panel log-panel">
+  <h2>Лог обращений к диспетчеру</h2>
+  <div class="log" id="log"></div>
+</div>
+</main>
 <script>
-const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const gb=m=>(m/1024).toFixed(1);
-const dur=s=>s==null?'—':(s<60?s.toFixed(1)+'s':Math.floor(s/60)+'m '+String(Math.round(s%60)).padStart(2,'0')+'s');
-const upT=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+'d ':'')+String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')};
-const priCls=p=>'p'+(Math.round((p??20)/10)*10);
-const execCard=e=>/480/.test(e||'')?1:0;
-const ts=t=>{const d=new Date(t*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')};
+const POOL_MODELS = {
+  gpu0:[{nm:"MiniCPM5-15B-A2.5B",tag:"llm"},{nm:"Ornith-1.5-9B",tag:"llm-res"},{nm:"llmlingua-2",tag:"gate"},{nm:"qwen3-tts-0.6b",tag:"tts"}],
+  gpu1:[{nm:"sdxl-lightning-4step",tag:"diff"},{nm:"whisper-v3-turbo",tag:"stt"}],
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = s => s >= 60 ? Math.floor(s/60)+"м" + (s%60? " "+(s%60)+"с":"") : s+"с";
+const hhmm = t => { const d = new Date(t*1000); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); };
 
-function evClass(msg){
-  const m=msg.toLowerCase();
-  if(/fail|error|exception|oom|429|502|503/.test(m))return['error','ERROR'];
-  if(/preempt|pause|паузе|вытесн|save/.test(m))return['preempt','PREEMPT'];
-  if(/release|релиза|снять|снят|done/.test(m))return['release','RELEASE'];
-  if(/acquire|dispatch|гейт|gate|admit|restore|warm/.test(m))return['dispatch','DISPATCH'];
-  return['queue','QUEUE'];
+function gpu(g, gi){
+  const vram = g.vram_used / g.vram_total;  // MiB/MiB
+  return `<div class="gpu-head"><b>${esc(g.name)}</b><span class="model-now">${esc(g.cur||"")}</span>
+    <span class="fan"><i class="blades" id="bl${gi}"></i><span id="fp${gi}">${g.fan?g.fan.pct+"%":"–"}</span></span></div>
+  <div class="gauge">
+    <div class="seg ${g.state==='run'?'run':g.state==='paused'?'paused':'idle'}" style="width:${g.state==='idle'||g.state==='paused'?100:Math.min(g.busy,100)}%"></div>
+  </div>
+  <div class="gl"><span>${g.state==='run'?g.busy+"% busy":g.state.toUpperCase()}</span><span>${(g.vram_used/1024).toFixed(1)}/${(g.vram_total/1024).toFixed(0)} GiB</span></div>
+  <div class="vram"><div style="width:${(vram*100).toFixed(1)}%"></div></div>
+  <div class="gl" style="margin-top:6px"><span>VRAM ${Math.round(vram*100)}%</span><span>${g.model||""}</span></div>`;
 }
 
-function render(d){
-  // header stats
-  const st=d.stats||{};
-  $('stats').innerHTML=
-    `<div class="stat">Очередь <b>${st.queue??0}</b></div>`+
-    `<div class="stat">В работе <b>${st.running??0}</b></div>`+
-    `<div class="stat">GPU <b>${st.gpu_ok??0} / 2</b></div>`+
-    `<div class="stat">Uptime <b>${upT(d.uptime||0)}</b></div>`+
-    (st.swap_paused?`<div class="stat">Swap <b style="color:var(--amber)">пауза</b></div>`:'');
-
-  // gpu cards
-  for(const c of (d.cards||[])){
-    const i=c.id==='gpu1'?1:0;
-    $('gpuName'+i).textContent=c.name||('GPU '+i);
-    $('vram'+i).innerHTML=`<b>${gb(c.vram_used)}</b> / ${gb(c.vram_total)} ГБ`;
-    $('vbar'+i).style.width=Math.min(100,100*(c.vram_used||0)/(c.vram_total||1))+'%';
-    $('util'+i).innerHTML=`<b>${c.busy??0}</b>%`;
-    $('ubar'+i).style.width=(c.busy||0)+'%';
-    const box=$('gpuBox'+i);
-    box.classList.toggle('idle',!(c.busy>0||c.state==='run'||c.state==='paused'));
-    if(c.state==='paused'){$('runTask'+i).textContent='диффузия на паузе';}
-    const cur=c.cur;
-    if(cur){
-      $('run'+i).style.display='';
-      $('runModel'+i).textContent=cur.kind||cur.model||'job';
-      $('runTask'+i).textContent='#'+(cur.jid??cur.id??'?')+' · '+(cur.kind||'')+' · '+dur(cur.elapsed)+'/'+dur(cur.left)+' осталось';
-    } else $('run'+i).style.display='none';
-  }
-
-  // pools split by card
-  const pool=d.pool||[];
-  for(const i of [0,1]){
-    const items=pool.filter(p=>(p.pool||'gpu0')==='gpu'+i);
-    $('pool'+i+'n').textContent=items.length;
-    $('pool'+i).innerHTML=items.map(p=>{
-      const cls=p.st==='run'?'active':((p.st==='sleep'||p.st==='wake')?'loading':'');
-      return `<div class="model ${cls}"><span class="bar-l"></span><span class="nm">${esc(p.nm)}</span><span class="tag">${esc(p.tag||'')}${p.st!=='idle'&&p.st!=='sleep'?' · '+esc(p.st):''}</span></div>`;
-    }).join('')||'<div class="empty">—</div>';
-  }
-
-  // running tasks
-  const tasks=d.tasks||[];
-  $('tasks').innerHTML=tasks.length?tasks.map(t=>{
-    const card=execCard(t.ex||t.exec);
-    return `<div class="task">
-      <div class="t-name"><span class="t-idx">#${t.jid??t.id??'?'}</span><div>
-        <div class="t-title">${esc(t.kind||'?')}</div>
-        <div class="t-sub">${esc(t.ex||t.exec||'')}${t.model?' · '+esc(t.model):''}</div>
-      </div></div>
-      <div class="t-time">${dur(t.elapsed??t.t)}<small></small></div>
-      <div><span class="pri ${priCls(t.prio)}"><span class="wbar"></span>${t.prio??'—'}</span></div>
-      <div class="assign"><span class="g ${card?'g2b':'g1b'}">GPU ${card}</span></div>
-    </div>`;
-  }).join(''):'<div class="empty">нет активных задач</div>';
-
-  // live log
-  const evs=(d.events||[]).slice(-10).reverse();
-  $('log').innerHTML=evs.map((e,k)=>{
-    const [cls,op]=evClass(e.msg||'');
-    return `<div class="ln"><span class="ts">${ts(e.t)}</span><span class="op ${cls}">${op}</span><span class="msg">${esc(e.msg)}</span>${k===0?'<span class="cursor"></span>':''}</div>`;
-  }).join('');
-
-  // history
-  $('hist').innerHTML=(d.hist||[]).map(h=>{
-    const card=execCard(h.exec||h.ex);
-    const stt=h.state==='done'?'ok':(h.state==='failed'?'fail':'cancel');
-    return `<div class="hrow"><div class="h-name">${esc(h.kind)} · <em>${esc(h.exec||'')}</em></div><div class="h-gpu" style="color:${card?'var(--magenta)':'var(--cyan)'}">GPU${card}</div><div class="h-dur">${dur(h.dur_s)}</div><div class="h-st ${stt}">${esc(h.state)}</div></div>`;
-  }).join('');
+function poolRow(m){
+  const stc = {run:"run", hot:"hot", warm:"warm", suspend:"suspend", idle:"idle", sleep:"warm", loading:"warm"}[m.st] || "idle";
+  const label = {run:"running", hot:"горячая", warm:"тёплая", suspend:"суспенд", idle:"офлайн", sleep:"в RAM", loading:"загрузка"}[m.st] || m.st;
+  return `<div class="model ${stc}"><span class="bar-l"></span><div class="m-wrap">
+    <div class="nm">${esc(m.nm)}</div>
+    <div class="sub"><span>${esc(m.tag||"")} · ${esc(m.pool||"")}</span><b>${esc(label)}</b></div>
+  </div></div>`;
 }
 
 async function tick(){
-  try{
-    const r=await fetch('/ui/status',{cache:'no-store'});
-    render(await r.json());
-  }catch(e){
-    $('stats').innerHTML='<div class="stat">нет связи с диспетчером</div>';
-  }
+  let s;
+  try { s = await (await fetch("/ui/status")).json(); }
+  catch(e){ document.getElementById("hb").className = "dot down"; return; }
+  document.getElementById("hb").className = "dot";
+  document.getElementById("hstat").textContent = new Date().toTimeString().slice(0,8) + " uptime " + fmt(s.uptime);
+  document.getElementById("hsub").textContent = "  ·  " + s.pool.map(p=>`${p.nm}:${p.st}`).join("  ");
+  document.getElementById("badge").textContent = "приоритет 0-99 (0 = макс)";
+
+  s.cards.forEach((g,gi)=>{
+    const el = document.getElementById("g"+gi);
+    el.innerHTML = gpu(g, gi);
+    el.className = "panel gpu-card " + g.state + (g.state==="run"?" run":"");
+    const bl = document.getElementById("bl"+gi);
+    const fp = document.getElementById("fp"+gi);
+    if (g.fan){
+      fp.textContent = g.fan.pct + "%";
+      const dur = g.fan.rpm > 0 ? Math.max(.25, Math.min(3, 400/Math.max(g.fan.rpm,1))) : 1;
+      bl.style.animationDuration = dur + "s";
+    }
+  });
+  document.getElementById("pool").innerHTML =
+    s.pool.map(p=>poolRow(p)).join("") +
+    Object.entries(POOL_MODELS).flatMap(([pl,ms])=>
+      ms.filter(m=>!s.pool.some(p=>(p.nm||"").toLowerCase().includes((m.nm||"").toLowerCase().split("-")[0])))
+        .map(m=>poolRow({...m, st:"idle", pool:pl})));
+
+  const now = s.ts;
+  document.getElementById("tasks").innerHTML = s.tasks.map(t=>{
+    const frac = t.state==="running" ? Math.max(0, Math.min(1, 1 - t.eta/(1+ (t.est_dur||t.eta)))) : 0;
+    return `<div class="task"><span class="t-idx ${t.state==='running'?'run':''}">#${t.id}</span>
+      <div class="t-track ${t.state}"><div style="width:${t.state==='running'?Math.max(6, (1-t.eta/(1+t.eta))*100):0}%"></div></div>
+      <span class="t-meta">#${t.id} ${t.kind} ${t.model} · ${t.prio} · ${t.state==='running' ? "running, "+fmt(t.eta):t.state+" ~"+fmt(t.eta)}</span></div>`;
+  }).join("") || `<div class="t-meta">нет задач (${s.stats.queue} в очереди, ${s.stats.running} работают)</div>`;
+
+  const parts = [];
+  s.cards.forEach(g=>parts.push(`${g.name} ${(g.vram_used/1024).toFixed(1)}/${(g.vram_total/1024).toFixed(0)}GiB`));
+  const gate = s.pool.find(p=>p.nm.includes("lingua")||p.tag==="gate");
+  if (gate && gate.eta_free != null) parts.push(`гейт свободен через ${fmt(gate.eta_free)}`);
+  document.getElementById("eta").textContent = parts.join(" · ");
+
+  document.getElementById("hist").innerHTML = `<h2 style="margin-top:0">История задач</h2>` +
+    s.hist.map(h=>`<div class="hist-row ${h.ok?'ok':'fail'}">
+      <b>#${h.id}</b><span class="h-name">${esc(h.kind)} · ${esc(h.exec||'')} · ${esc(h.model||'')}</span>
+      ${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:''}<span class="h-t">${hhmm(h.t)}</span></div>`).join("");
+
+  const slots = s.cards.map(g=>{
+    const free = g.vram_total-g.vram_used;  // MiB
+    return {g, free, rows:[]};
+  });
+  s.pool.forEach(m=>{
+    if (m.st==="hot") return;
+    const need = m.need_mb||2000;
+    const host = slots.find(x=>x.g.name.includes("6700")) || slots[0];
+    if (!host) return;
+    host.rows.push({nm:m.nm, need, fits: host.free>need});
+  });
+  document.getElementById("slots").innerHTML = slots.map(x=>
+    `<div class="gl"><span>${x.g.name} свободно</span><span>${(x.free/1024).toFixed(1)} GiB</span></div>`+
+    x.rows.map(r=>`<div class="model ${r.fits?'idle':'suspend'}"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(r.nm)}</div><div class="sub"><span>${r.need} MB</span><b>${r.fits?'влезет':'плотно'}</b></div></div></div>`).join("")).join("");
+
+  document.getElementById("log").innerHTML =
+    s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
 }
-tick(); setInterval(tick,2500);
+tick(); setInterval(tick, 2000);
 </script>
 </body>
 </html>

@@ -50,7 +50,7 @@ POOL_MODELS = {  # статические чипы пулов для дашбо�
              ("llm_pool", "flux3-klein"), ("llm_pool", "sdxl-lightning"), ("llm_pool", "sdxl-realvis-xl"),
              ("compress_gate", "llmlingua-2"), ("tts_qwen", "qwen3-tts-0.6b"),
              ("cpu_records", "piper-ru/kokoro/chatterbox")],
-    "480":  [("img_480", "sdxl-lightning-4step")],
+    "480":  [("img_480", "sdxl-lightning-4step"), ("cpu_stt", "whisper-v3-turbo")],
 }
 
 def tts_gpu_state():
@@ -162,7 +162,7 @@ def history_list(n=100):
     except Exception: pass
     return out
 
-SLOT_DIR = "/home/boxuser/slot_saves"
+SLOT_DIR = "/home/ph7/slot_saves"
 
 def swap_child_url(model=None):
     """URL активного llama.cpp-чада свапа (порт из /running). None если чада нет."""
@@ -204,12 +204,16 @@ def kv_restore(model):
     return False
 
 def swap_pause():
-    try: http(SWAP + "/api/models/pause", data=b"{}", tmo=10); return True
-    except Exception: return False
+    try:
+        http(SWAP + "/api/models/pause", data=b"{}", tmo=10); ev("swap: модели на паузе (запросы свапа встают в очередь)")
+        return True
+    except Exception as e: ev(f"swap pause fail: {e}"); return False
 
 def swap_resume():
-    try: http(SWAP + "/api/models/resume", data=b"{}", tmo=10); return True
-    except Exception: return False
+    try:
+        http(SWAP + "/api/models/resume", data=b"{}", tmo=10); ev("swap: resume — модели снова принимают запросы")
+        return True
+    except Exception as e: ev(f"swap resume fail: {e}"); return False
 
 def restore_kv_model():
     """После resume свапа: прогреть чекпойнт-модель и вернуть её KV — следующий запрос
@@ -225,6 +229,7 @@ def restore_kv_model():
     except Exception as e:
         ev(f"restore_kv warm fail: {e}")
     if STATE.get("kv_pending"): kv_restore(STATE["kv_pending"])
+    else: ev(f"restore_kv: {os.path.basename(model).split('.')[0]} прогрета (без чекпойнта)")
 
 def ensure_tts_room(need=2600 * 1024 * 1024):
     """TTS-пробуждение на 8110 требует ~2.2-2.6 GiB. Если пул swap держит тяжёлую модель и
@@ -577,7 +582,7 @@ def restore_warm():
         return
     if swap_gpu_busy() or any(j["state"] == "running" and j["ex"] == "llm_pool"
                               for j in STATE["jobs"].values()):
-        return  # на 6700 идёт работа (LLM или диффузия) — свап на Ornith устроил бы войну за VRAM
+        return  # на 6700 идёт работа (LLM или диффузия) — свап-прогрев устроил бы войну за VRAM
     try:
         if ORNI in subprocess.run(["bash", "-c", "ps -eo args | grep -o 'llama[-]server -m [^ ]*'"], capture_output=True, text=True).stdout:
             return
@@ -585,9 +590,22 @@ def restore_warm():
     try:
         http(SWAP + "/v1/chat/completions", data=json.dumps({"model": ORNI, "messages": [{"role": "user", "content": "ok"}],
              "max_tokens": 1, "chat_template_kwargs": {"enable_thinking": False}}).encode(), tmo=150)
-        ev("restore_warm: Ornith прогрета обратно")
+        ev(f"restore_warm: {os.path.basename(ORNI).split('.')[0]} прогрета обратно")
     except Exception as e: ev(f"restore_warm fail: {e}")
 
+
+def _amdgpu_fans():
+    out = {}
+    import glob as _g
+    for h in _g.glob("/sys/class/hwmon/hwmon*"):
+        try:
+            if open(h + "/name").read().strip() != "amdgpu": continue
+            drms = [d for d in os.listdir(os.path.join(h, "device", "drm")) if re.match(r"card\d+$", d)]
+            if not drms: continue
+            rpm = int(open(h + "/fan1_input").read()); mx = int(open(h + "/fan1_max").read() or 1)
+            out[drms[0]] = dict(rpm=rpm, pct=round(100 * rpm / mx) if mx else 0)
+        except Exception: pass
+    return out
 
 def ui_status():
     now = time.time()
@@ -601,14 +619,15 @@ def ui_status():
         return dict(id=k, kind=j["kind"], model=mdl, left=round(max(0, j["est_end"] - now)),
                     elapsed=round(now - j["t0"], 1))
     u67 = _num(VRAM6700); u48 = _num(VRAM480)
+    fans = _amdgpu_fans()
     run67 = cur(("compress_gate", "llm_pool", "tts_qwen")); run48 = cur(("img_480",))
     paused = os.path.exists(PAUSE_FILE_6700)
     cards = [
         dict(id="gpu0", name="RX 6700", vram_used=max(0, u67) // 1048576, vram_total=t67 // 1048576,
              busy=_num(GPU6700_BUSY), state="paused" if (paused and run67) else ("run" if run67 else "idle"),
-             cur=run67),
+             cur=run67, fan=fans.get("card2", dict(rpm=0, pct=0))),
         dict(id="gpu1", name="RX 480", vram_used=max(0, u48) // 1048576, vram_total=t48 // 1048576,
-             busy=_num(GPU480_BUSY), state="run" if run48 else "idle", cur=run48),
+             busy=_num(GPU480_BUSY), state="run" if run48 else "idle", cur=run48, fan=fans.get("card1", dict(rpm=0, pct=0))),
     ]
     # пул моделей 6700: swap running + гейт + tts; статусы run/wake/sleep/idle
     pool = []
@@ -619,7 +638,7 @@ def ui_status():
             swap_models[os.path.basename(m.get("model", ""))] = m.get("state", "?")
     except Exception: pass
     for nm, stt in swap_models.items():
-        st = "run" if (run67 and run67.get("model") == nm) else ("wake" if stt not in ("ready", "idle") else "idle")
+        st = "run" if (run67 and run67.get("model") == nm) else ("warm" if stt in ("run", "ready", "loaded") else ("wake" if stt not in ("sleep",) else "sleep"))
         pool.append(dict(nm=nm.replace(".gguf", ""), tag="llm", st=st, pool="gpu0"))
     if STATE.get("kv_pending"):
         nm = os.path.basename(STATE["kv_pending"]).replace(".gguf", "")
@@ -631,6 +650,8 @@ def ui_status():
     tgs = tts_gpu_state()
     pool.append(dict(nm="qwen3-tts-0.6b", tag="tts", st="run" if tgs == 1 else ("sleep" if tgs == 0 else "idle"), pool="gpu0"))
     pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else "idle", pool="gpu1"))
+    wrun = "whisper" in subprocess.run(["bash", "-c", "ps -eo args | grep -o '[w]hisper-cli'"], capture_output=True, text=True).stdout
+    pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if wrun else "idle", pool="gpu1"))
     tasks = []
     for k, j in STATE["jobs"].items():
         if j["state"] not in ("running", "queued", "delayed"): continue
@@ -695,7 +716,7 @@ class H(BaseHTTPRequestHandler):
         elif self.path.startswith("/events"): self._send(200, STATE["events"])
         elif self.path in ("/", "/ui", "/ui/"):
             try:
-                body = open("/home/boxuser/gpu-dispatcher/ui.html", "rb").read()
+                body = open("/home/ph7/gpu-dispatcher/ui.html", "rb").read()
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             except Exception: self._send(404, {"error": "no ui.html"})
