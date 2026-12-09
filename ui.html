@@ -17,7 +17,11 @@ header span{color:var(--dim);font-family:var(--mono);font-size:11px}
 header #hsub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 header .dot{width:8px;height:8px;border-radius:50%;background:var(--green);align-self:center}
 header .dot.down{background:var(--red)}
-main{display:grid;grid-template-columns:226px 240px minmax(300px,1fr) 190px 208px;gap:12px;padding:12px 16px;align-items:start}
+main{display:flex;flex-direction:column;gap:12px;padding:12px 16px}
+.grow{display:grid;gap:12px;align-items:start}
+.grow-top{grid-template-columns:1fr 1fr minmax(300px,390px)}
+.grow-mid{grid-template-columns:minmax(340px,.9fr) minmax(360px,1.15fr) minmax(360px,1.15fr)}
+#pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:7px}
 h2{margin:0 0 8px;font-size:10.5px;font-weight:600;letter-spacing:1.6px;text-transform:uppercase;color:var(--dim)}
 .panel{background:var(--panel);border:1px solid #1f2937;border-radius:12px;padding:12px}
 .gpu-card{margin-bottom:10px}
@@ -27,20 +31,27 @@ h2{margin:0 0 8px;font-size:10.5px;font-weight:600;letter-spacing:1.6px;text-tra
 .gpu-head b{font-size:12.5px}
 .gpu-head .model-now{color:var(--hot);font-family:var(--mono);font-size:10.5px}
 .gpu-art{position:relative;height:62px;border-radius:8px;margin:6px 0 8px;
-  background:linear-gradient(180deg,#1b2733,#121b24);border:1px solid #22303c;
+  background:linear-gradient(180deg,#2a3947,#1a2632);border:1px solid #3a4d5f;
   display:flex;align-items:center;justify-content:center;gap:14px;
   box-shadow:inset 0 1px 0 #2b3a48, 0 6px 16px -8px #000}
 .gpu-art::after{content:"";position:absolute;inset:0;border-radius:8px;border:1px solid transparent;
   box-shadow:inset 0 0 22px -12px var(--cyan);pointer-events:none}
 .gpu-art .fan{width:40px;height:40px;border-radius:50%;
-  background:repeating-conic-gradient(from 0deg,#26343f 0deg 16deg,#141d25 16deg 32deg);
-  box-shadow:inset 0 0 0 3px #0d131a, inset 0 0 0 4px #1e2a35;position:relative;
+  background:repeating-conic-gradient(from 0deg,#3a4c5a 0deg 16deg,#1b2836 16deg 32deg);
+  box-shadow:inset 0 0 0 3px #0d131a, inset 0 0 0 4px #334555;position:relative;
   animation:spin 2.6s linear infinite}
 .gpu-art .fan::after{content:"";position:absolute;inset:50% auto auto 50%;width:11px;height:11px;
   margin:-5.5px 0 0 -5.5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#3d4f5e,#151d25);
   box-shadow:0 0 6px rgba(0,0,0,.7)}
 .gpu-art .fan.stop{animation-play-state:paused;opacity:.45}
 .fanpct{position:absolute;top:4px;right:8px;font-family:var(--mono);font-size:10.5px;color:var(--warm)}
+.loaded{display:flex;flex-wrap:wrap;gap:4px 10px;margin:3px 0 5px;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.loaded b{color:var(--hot)}
+.vcols{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
+.vcols .fit{color:var(--green)}
+.vcols .nofit{color:var(--red)}
+.h-gpu{min-width:32px;text-align:right;color:var(--cyan)}
+.h-st{min-width:56px;text-align:right}
 @keyframes spin{to{transform:rotate(360deg)}}
 .gauge{height:14px;border:1px solid #374151;border-radius:4px;display:flex;overflow:hidden;margin-bottom:3px}
 .gauge .seg{height:100%}
@@ -54,16 +65,21 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .model .bar-l{width:5px;flex:0 0 5px;background:transparent}
 .model.hot .bar-l{background:var(--hot)}.model.warm .bar-l{background:var(--warm)}.model.idle .bar-l{background:var(--idle)}
 .model.hot{background:rgba(125,211,252,.09)}
-.model.run{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.5)}
+.model{position:relative}
+.model.run{background:rgba(56,189,248,.13);border-color:rgba(56,189,248,.55)}
+.model.run .bar-l{background:var(--cyan)}
+.model.run::after{content:"";position:absolute;right:8px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--cyan);box-shadow:0 0 8px var(--cyan);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.25}}
 .model .m-wrap{flex:1;min-width:0;padding:7px 9px 8px 8px}
 .model .nm{font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .model .sub{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
-.model.run .sub b{color:var(--green)}
+.model.run .sub b{color:var(--cyan)}
 .model.hot .sub b{color:var(--hot)}
 .model.idle .nm{color:var(--dim)}
-.model.suspend{background:rgba(248,113,113,.07);border-color:rgba(248,113,113,.45)}
-.model.suspend .bar-l{background:var(--red)}
-.model.suspend .nm,.model.suspend .sub b{color:var(--red)}
+.model.suspend{background:rgba(251,146,60,.08);border-color:rgba(251,146,60,.5)}
+.model.suspend .bar-l{background:#fb923c}
+.model.suspend .nm{color:#fdba74}
+.model.suspend .sub b{color:#fb923c}
 .model.warm{background:rgba(251,191,36,.10)}
 .task{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed #1f2937}
 .task:last-child{border:none}
@@ -88,8 +104,8 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .log{font-family:var(--mono);font-size:11px;color:#9ca3af;background:var(--panel2);border:1px solid #1f2937;border-radius:10px;padding:10px;line-height:1.6;max-height:460px;overflow-y:auto}
 .log div{white-space:pre-wrap}
 .badge{font-family:var(--mono);font-size:10.5px;border:1px solid #374151;border-radius:4px;padding:2px 6px;color:var(--warm)}
-@media (max-width:1500px){main{grid-template-columns:1fr 1fr}.log-panel{grid-column:1/-1}}
-@media (max-width:820px){main{grid-template-columns:1fr}.log-panel{grid-column:auto}}
+@media (max-width:1400px){.grow-top{grid-template-columns:1fr 1fr}.grow-mid{grid-template-columns:1fr 1fr}}
+@media (max-width:820px){.grow-top,.grow-mid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -97,16 +113,20 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 <span id="hstat">–</span><span id="hsub"></span>
 <span class="badge" id="badge">–</span></header>
 <main>
-<div>
+<section class="grow grow-top">
   <div class="panel gpu-card" id="g0"></div>
   <div class="panel gpu-card" id="g1"></div>
-  <div class="panel"><h2>Пороговая логика</h2>
+  <div class="panel"><h2>Хватит ли VRAM под модели</h2>
+  <div class="gl" style="margin:-4px 0 6px">свободно на карте vs нужно модели</div>
+  <div id="slots"></div>
+  <h2 style="margin-top:12px">Пороговая логика</h2>
     <div class="gl"><span>разрыв порогов = буфер</span><span>eta = остаток + тип</span></div>
     <div class="gl"><span>img_fast: penalty ×1.5</span><span>compress: penalty 10000</span></div>
     <div class="gl"><span>compress-fb 90s → облако</span><span>vision-fb 25s → облако</span></div>
     <div class="gl"><span>tts-fb 25s → edge</span><span>img-fb 300s → облако</span></div>
   </div>
-</div>
+</section>
+<section class="grow grow-mid">
 <div class="panel">
   <h2>Пул моделей · <span style="text-transform:none">состояния сейчас</span></h2>
   <div id="pool"></div>
@@ -124,15 +144,11 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div class="eta-box" id="eta">–</div>
   <div class="hist" id="hist"></div>
 </div>
-<div class="panel">
-  <h2>Хватит ли VRAM под модели</h2>
-  <div class="gl" style="margin:-4px 0 6px">свободно на карте vs needed модели</div>
-  <div id="slots"></div>
-</div>
 <div class="panel log-panel">
   <h2>Лог обращений к диспетчеру</h2>
   <div class="log" id="log"></div>
 </div>
+</section>
 </main>
 <script>
 const POOL_MODELS = {
@@ -148,18 +164,19 @@ function gpu(g, gi){
   return `<div class="gpu-head"><b>${esc(g.name)}</b><span class="model-now">${esc(g.cur||"")}</span>
     </div>
   <div class="gpu-art"><div class="fan f0"></div><div class="fan f1"></div>
-    <span class="fanpct">${g.fan?g.fan.pct+"%":"–"}</span></div>
+    <span class="fanpct">${g.fan?g.fan.rpm+" rpm":"–"}</span></div>
   <div class="gauge">
     <div class="seg ${g.state==='run'?'run':g.state==='paused'?'paused':'idle'}" style="width:${g.state==='idle'||g.state==='paused'?100:Math.min(g.busy,100)}%"></div>
   </div>
   <div class="gl"><span>${g.state==='run'?g.busy+"% busy":g.state.toUpperCase()}</span><span>${(g.vram_used/1024).toFixed(1)}/${(g.vram_total/1024).toFixed(0)} GiB</span></div>
   <div class="vram"><div style="width:${(vram*100).toFixed(1)}%"></div></div>
-  <div class="gl" style="margin-top:6px"><span>VRAM ${Math.round(vram*100)}%</span><span>${g.model||""}</span></div>`;
+  <div class="gl" style="margin-top:6px"><span>VRAM ${Math.round(vram*100)}%</span><span>${g.model||""}</span></div>
+  <div class="loaded" id="ld${gi}"></div>`;
 }
 
 function poolRow(m){
-  const stc = {run:"run", hot:"hot", warm:"warm", suspend:"suspend", idle:"idle", sleep:"warm", loading:"warm"}[m.st] || "idle";
-  const label = {run:"running", hot:"горячая", warm:"тёплая", suspend:"суспенд", idle:"офлайн", sleep:"в RAM", loading:"загрузка"}[m.st] || m.st;
+  const stc = {run:"run", hot:"run", warm:"warm", suspend:"suspend", idle:"idle", sleep:"suspend", wake:"warm", loading:"warm"}[m.st] || "idle";
+  const label = {run:"активна", hot:"активна", warm:"тёплая (в VRAM)", suspend:"в RAM (суспенд)", idle:"офлайн", sleep:"в RAM (суспенд)", wake:"просыпается", loading:"загрузка"}[m.st] || m.st;
   return `<div class="model ${stc}"><span class="bar-l"></span><div class="m-wrap">
     <div class="nm">${esc(m.nm)}</div>
     <div class="sub"><span>${esc(m.tag||"")} · ${esc(m.pool||"")}</span><b>${esc(label)}</b></div>
@@ -187,6 +204,12 @@ async function tick(){
         f.style.animationDuration = Math.max(.5, Math.min(4, 2600/Math.max(g.fan.rpm,1))) + "s";
       });
     }
+    const ld = el.querySelector(".loaded");
+    if (ld){
+      const on = s.pool.filter(p=>(p.pool||"gpu0").split("+").includes(g.id) && (p.st==="run"||p.st==="warm"))
+        .map(p=>`<span><b>${esc(p.nm)}</b> ${p.st==="run"?"активна":"тёплая"}</span>`);
+      ld.innerHTML = on.length ? on.join("<span style=color:#374151>·</span>") : "— пусто —";
+    }
   });
   document.getElementById("pool").innerHTML =
     s.pool.map(p=>poolRow(p)).join("") +
@@ -208,25 +231,28 @@ async function tick(){
   if (gate && gate.eta_free != null) parts.push(`гейт свободен через ${fmt(gate.eta_free)}`);
   document.getElementById("eta").textContent = parts.join(" · ");
 
-  document.getElementById("hist").innerHTML = `<h2 style="margin-top:0">История задач</h2>` +
-    s.hist.map(h=>`<div class="hist-row ${h.ok?'ok':'fail'}">
-      <b>#${h.id}</b><span class="h-name">${esc(h.kind)} · ${esc(h.exec||'')} · ${esc(h.model||'')}</span>
-      ${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:''}<span class="h-t">${hhmm(h.t)}</span></div>`).join("");
+  const stLbl={done:"ok",failed:"ошибка",canceled:"отменена",expired:"истекла",running:"в работе",queued:"в очереди",delayed:"ждёт"};
+  document.getElementById("hist").innerHTML = `<h2 style="margin-top:0">История задач</h2>
+    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
+    s.hist.map(h=>{const st=stLbl[h.state]||h.state;
+      return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
+      <b>#${h.id}</b><span class="h-name">${esc(h.kind)} ${esc(h.model||'')}</span>
+      <span class="h-t">${hhmm(h.t0)}</span><span class="h-t">${h.t_start?hhmm(h.t_start):'—'}</span>
+      <span class="h-gpu">${h.gpu||''}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
+      <span class="h-st">${st}</span></div>`;}).join("");
 
-  const slots = s.cards.map(g=>{
-    const free = g.vram_total-g.vram_used;  // MiB
-    return {g, free, rows:[]};
-  });
-  s.pool.forEach(m=>{
-    if (m.st==="hot") return;
-    const need = m.need_mb||2000;
-    const host = slots.find(x=>x.g.name.includes("6700")) || slots[0];
-    if (!host) return;
-    host.rows.push({nm:m.nm, need, fits: host.free>need});
-  });
-  document.getElementById("slots").innerHTML = slots.map(x=>
-    `<div class="gl"><span>${x.g.name} свободно</span><span>${(x.free/1024).toFixed(1)} GiB</span></div>`+
-    x.rows.map(r=>`<div class="model ${r.fits?'idle':'suspend'}"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(r.nm)}</div><div class="sub"><span>${r.need} MB</span><b>${r.fits?'влезет':'плотно'}</b></div></div></div>`).join("")).join("");
+  document.getElementById("slots").innerHTML =
+    s.cards.map(g=>`<div class="gl"><span>${g.name} свободно</span><span>${((g.vram_total-g.vram_used)/1024).toFixed(1)} GiB</span></div>`).join("")+
+    s.pool.map(m=>{
+      const caps=(m.pool||"gpu0").split("+");
+      const lines=s.cards.map(g=>{
+        const sh=g.name.replace(/RX\s?/,"");
+        if(!caps.includes(g.id)) return `<span>${sh} — недоступно</span>`;
+        const ok=(g.vram_total-g.vram_used)>=(m.need_mb||2200);
+        return `<span class="${ok?'fit':'nofit'}">${sh} — ${ok?'влезет':'нет места'}</span>`;
+      }).join("");
+      return `<div class="model idle"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(m.nm)} <span style="color:#6b7280">${m.need_mb||"?"} МБ</span></div><div class="vcols">${lines}</div></div></div>`;
+    }).join("");
 
   document.getElementById("log").innerHTML =
     s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
