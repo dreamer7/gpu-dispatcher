@@ -26,9 +26,21 @@ h2{margin:0 0 8px;font-size:10.5px;font-weight:600;letter-spacing:1.6px;text-tra
 .gpu-head{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px}
 .gpu-head b{font-size:12.5px}
 .gpu-head .model-now{color:var(--hot);font-family:var(--mono);font-size:10.5px}
-.fan{margin-left:auto;display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;color:var(--warm)}
-.blades{display:inline-block;font-style:normal;font-size:13px;color:var(--cyan);animation:spin 1s linear infinite;animation-play-state:paused}
-.gpu-card.run .blades{animation-play-state:running}
+.gpu-art{position:relative;height:62px;border-radius:8px;margin:6px 0 8px;
+  background:linear-gradient(180deg,#1b2733,#121b24);border:1px solid #22303c;
+  display:flex;align-items:center;justify-content:center;gap:14px;
+  box-shadow:inset 0 1px 0 #2b3a48, 0 6px 16px -8px #000}
+.gpu-art::after{content:"";position:absolute;inset:0;border-radius:8px;border:1px solid transparent;
+  box-shadow:inset 0 0 22px -12px var(--cyan);pointer-events:none}
+.gpu-art .fan{width:40px;height:40px;border-radius:50%;
+  background:repeating-conic-gradient(from 0deg,#26343f 0deg 16deg,#141d25 16deg 32deg);
+  box-shadow:inset 0 0 0 3px #0d131a, inset 0 0 0 4px #1e2a35;position:relative;
+  animation:spin 2.6s linear infinite}
+.gpu-art .fan::after{content:"";position:absolute;inset:50% auto auto 50%;width:11px;height:11px;
+  margin:-5.5px 0 0 -5.5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#3d4f5e,#151d25);
+  box-shadow:0 0 6px rgba(0,0,0,.7)}
+.gpu-art .fan.stop{animation-play-state:paused;opacity:.45}
+.fanpct{position:absolute;top:4px;right:8px;font-family:var(--mono);font-size:10.5px;color:var(--warm)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .gauge{height:14px;border:1px solid #374151;border-radius:4px;display:flex;overflow:hidden;margin-bottom:3px}
 .gauge .seg{height:100%}
@@ -113,7 +125,8 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div class="hist" id="hist"></div>
 </div>
 <div class="panel">
-  <h2>Место под загрузку</h2>
+  <h2>Хватит ли VRAM под модели</h2>
+  <div class="gl" style="margin:-4px 0 6px">свободно на карте vs needed модели</div>
   <div id="slots"></div>
 </div>
 <div class="panel log-panel">
@@ -133,7 +146,9 @@ const hhmm = t => { const d = new Date(t*1000); return String(d.getHours()).padS
 function gpu(g, gi){
   const vram = g.vram_used / g.vram_total;  // MiB/MiB
   return `<div class="gpu-head"><b>${esc(g.name)}</b><span class="model-now">${esc(g.cur||"")}</span>
-    <span class="fan"><i class="blades" id="bl${gi}"></i><span id="fp${gi}">${g.fan?g.fan.pct+"%":"–"}</span></span></div>
+    </div>
+  <div class="gpu-art"><div class="fan f0"></div><div class="fan f1"></div>
+    <span class="fanpct">${g.fan?g.fan.pct+"%":"–"}</span></div>
   <div class="gauge">
     <div class="seg ${g.state==='run'?'run':g.state==='paused'?'paused':'idle'}" style="width:${g.state==='idle'||g.state==='paused'?100:Math.min(g.busy,100)}%"></div>
   </div>
@@ -164,12 +179,13 @@ async function tick(){
     const el = document.getElementById("g"+gi);
     el.innerHTML = gpu(g, gi);
     el.className = "panel gpu-card " + g.state + (g.state==="run"?" run":"");
-    const bl = document.getElementById("bl"+gi);
-    const fp = document.getElementById("fp"+gi);
-    if (g.fan){
-      fp.textContent = g.fan.pct + "%";
-      const dur = g.fan.rpm > 0 ? Math.max(.25, Math.min(3, 400/Math.max(g.fan.rpm,1))) : 1;
-      bl.style.animationDuration = dur + "s";
+    const art = el.querySelector(".gpu-art");
+    if (art && g.fan){
+      const stop = g.fan.rpm < 60;
+      art.querySelectorAll(".fan").forEach(f=>{
+        f.classList.toggle("stop", stop);
+        f.style.animationDuration = Math.max(.5, Math.min(4, 2600/Math.max(g.fan.rpm,1))) + "s";
+      });
     }
   });
   document.getElementById("pool").innerHTML =
