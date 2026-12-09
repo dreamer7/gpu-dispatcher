@@ -674,10 +674,10 @@ def ui_status():
     try: vram48 = int(open("/sys/class/drm/card1/device/mem_info_vram_used").read()) // 1048576
     except Exception: pass
     pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else ("warm" if vram48 > 3000 else "idle"), pool="gpu0+gpu1"))
-    wrun = "whisper" in subprocess.run(["bash", "-c", "ps -eo args | grep -o '[w]hisper-cli'"], capture_output=True, text=True).stdout
-    pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if wrun else "idle", pool="gpu1"))
+    wps = subprocess.run(["bash", "-c", "ps -eo args | grep -oE '[w]hisper-c[l]i|[w]hisper-s[e]rver'"], capture_output=True, text=True).stdout
+    pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if "whisper-cli" in wps else ("warm" if "whisper-server" in wps else "idle"), pool="gpu1"))
     NEED_MB = {"minicpm": 9400, "ornith": 5500, "llmlingua": 1500, "qwen3-tts": 1300,
-               "sdxl-lightning": 3000, "whisper": 1600, "lfm3": 2000, "b25-text": 3500,
+               "sdxl-lightning": 3000, "whisper": 2000, "lfm3": 2000, "b25-text": 3500,
                "flux3-klein": 7500, "flux-dev": 7000, "orpheus": 2500, "kokoro": 900,
                "piper": 300, "chatter": 4000}
     for _p in pool:
