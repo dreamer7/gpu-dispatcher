@@ -658,9 +658,24 @@ def ui_status():
         for m in r.get("running", []):
             swap_models[os.path.basename(m.get("model", ""))] = m.get("state", "?")
     except Exception: pass
+    all_models = {}
+    try:
+        r = json.loads(http(SWAP + "/v1/models", tmo=4))
+        for m in r.get("data", []):
+            all_models[os.path.basename(m.get("id", ""))] = ((m.get("status") or {}).get("value")) or "unloaded"
+    except Exception: pass
+    def _tag(nm):
+        return "diff" if any(a in nm.lower() for a in ("flux", "sdxl", "realvis")) else "llm"
     for nm, stt in swap_models.items():
         st = "run" if (run67 and run67.get("model") == nm) else ("warm" if stt in ("run", "ready", "loaded") else ("wake" if stt not in ("sleep",) else "suspend"))
-        pool.append(dict(nm=nm.replace(".gguf", ""), tag="llm", st=st, pool="gpu0"))
+        pool.append(dict(nm=nm.replace(".gguf", ""), tag=_tag(nm), st=st, pool="gpu0"))
+    # смёрженные из /v1/models: конфиг-полные (в т.ч. flux/flux3 в unloaded), которых нет в /running
+    for nm, stv in all_models.items():
+        base = nm.replace(".gguf", "")
+        if any(p["nm"] == base for p in pool):
+            continue
+        st = {"loaded": "warm", "loading": "wake"}.get(stv, "idle")
+        pool.append(dict(nm=base, tag=_tag(nm), st=st, pool="gpu0"))
     if STATE.get("kv_pending"):
         nm = os.path.basename(STATE["kv_pending"]).replace(".gguf", "")
         if all(p["nm"] != nm for p in pool):
@@ -678,7 +693,7 @@ def ui_status():
     pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if "whisper-cli" in wps else ("warm" if "whisper-server" in wps else "idle"), pool="gpu1"))
     NEED_MB = {"minicpm": 9400, "ornith": 5500, "llmlingua": 1500, "qwen3-tts": 1300,
                "sdxl-lightning": 3000, "whisper": 2000, "lfm3": 2000, "b25-text": 3500,
-               "flux3-klein": 7500, "flux-dev": 7000, "orpheus": 2500, "kokoro": 900,
+               "flux3-klein": 7500, "flux-dev": 7000, "realvis": 7000, "orpheus": 2500, "kokoro": 900,
                "piper": 300, "chatter": 4000}
     for _p in pool:
         _k = (_p.get("nm") or "").lower()
