@@ -153,9 +153,10 @@ def history_list(n=100):
     out = []
     try:
         con = _db()
-        for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
+        for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
             out.append(dict(id=r[0], kind=r[1], exec=r[2], prio=r[3], state=r[4], client=r[5],
-                            t0=r[6], dur_s=(round(r[7], 1) if r[7] else None),
+                            gpu=("480" if r[2] == "img_480" else "6700"),
+                            t0=r[6], t_start=r[9], dur_s=(round(r[7], 1) if r[7] else None),
                             elapsed=(round(time.time() - r[6], 1) if r[4] == "running" and r[6] else None),
                             err=(r[8] or "")[:120]))
         con.close()
@@ -295,17 +296,37 @@ DB = os.path.expanduser("~/gpu-dispatcher/gpdisp.db")
 # исполнители, делящие один VRAM с гейтом:
 SHARES_VRAM_WITH_GATE = ("swap", "qwentts")
 
+def free_vram_for(need_bytes=3_200_000_000):
+    """Выгрузить пуловую модель llama-swap, если под TTS/vision не хватает VRAM."""
+    try:
+        used = int(open("/sys/class/drm/card2/device/mem_info_vram_used").read())
+    except Exception:
+        return
+    if 10_720_641_024 - used > need_bytes: return
+    prev = STATE.get("llm_last")
+    if not prev: return
+    try:
+        http(SWAP + "/api/models/unload", data=json.dumps({"model_id": prev}).encode(), tmo=15)
+        ev(f"vram: пред-выгрузка {os.path.basename(prev)} (свободно {int(10_720_641_024-used)//1048576}->{(10_720_641_024-used)//1048576}+ MiB needing {need_bytes//1048576})")
+        for _ in range(20):
+            if int(open("/sys/class/drm/card2/device/mem_info_vram_used").read()) < 1_500_000_000: break
+            time.sleep(0.5)
+    except Exception as e:
+        ev(f"vram pre-unload fail: {e}")
+
 def _db():
     con = sqlite3.connect(DB, timeout=10)
     con.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, kind TEXT, ex TEXT, prio INT, state TEXT, client TEXT, t0 REAL, dur REAL, err TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS events(t INT, msg TEXT)")
+    try: con.execute("ALTER TABLE jobs ADD COLUMN t_start REAL")
+    except Exception: pass
     return con
 
 def _journal(jid, j, err=None):
     try:
         con = _db()
-        con.execute("INSERT OR REPLACE INTO jobs VALUES(?,?,?,?,?,?,?, ?,?)",
-                    (jid, j["kind"], j["ex"], KINDS[j["kind"]]["prio"], j["state"], j.get("client",""), j["t0"], j["dur"], err))
+        con.execute("INSERT OR REPLACE INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (jid, j["kind"], j["ex"], KINDS[j["kind"]]["prio"], j["state"], j.get("client",""), j["t0"], j["dur"], err, j.get("t_start")))
         con.commit(); con.close()
     except Exception: pass
 
@@ -431,7 +452,7 @@ def mark(jid, state, est_ms=None):
     if not j: return False
     now = time.time()
     if state == "running":
-        j["state"] = "running"; j["est_end"] = now + j["dur"]
+        j["state"] = "running"; j["est_end"] = now + j["dur"]; j["t_start"] = now
     elif state == "done":
         if est_ms:  # EMA-калибровка типовой длительности
             real = float(est_ms) / 1000.0
@@ -603,7 +624,7 @@ def _amdgpu_fans():
             drms = [d for d in os.listdir(os.path.join(h, "device", "drm")) if re.match(r"card\d+$", d)]
             if not drms: continue
             rpm = int(open(h + "/fan1_input").read()); mx = int(open(h + "/fan1_max").read() or 1)
-            out[drms[0]] = dict(rpm=rpm, pct=round(100 * rpm / mx) if mx else 0)
+            out[drms[0]] = dict(rpm=rpm, pct=(min(100, round(100 * rpm / mx)) if mx else 0))
         except Exception: pass
     return out
 
@@ -638,20 +659,27 @@ def ui_status():
             swap_models[os.path.basename(m.get("model", ""))] = m.get("state", "?")
     except Exception: pass
     for nm, stt in swap_models.items():
-        st = "run" if (run67 and run67.get("model") == nm) else ("warm" if stt in ("run", "ready", "loaded") else ("wake" if stt not in ("sleep",) else "sleep"))
+        st = "run" if (run67 and run67.get("model") == nm) else ("warm" if stt in ("run", "ready", "loaded") else ("wake" if stt not in ("sleep",) else "suspend"))
         pool.append(dict(nm=nm.replace(".gguf", ""), tag="llm", st=st, pool="gpu0"))
     if STATE.get("kv_pending"):
         nm = os.path.basename(STATE["kv_pending"]).replace(".gguf", "")
         if all(p["nm"] != nm for p in pool):
-            pool.append(dict(nm=nm.replace(".IQ4_XS", ""), tag="llm", st="sleep", pool="gpu0"))
+            pool.append(dict(nm=nm.replace(".IQ4_XS", ""), tag="llm", st="suspend", pool="gpu0"))
     g = probe()
     pool.append(dict(nm="llmlingua-2", tag="gate",
-                     st="run" if g.get("gate_on_gpu") else ("wake" if STATE.get("acq_job") else "sleep"), pool="gpu0"))
+                     st="run" if g.get("gate_on_gpu") else ("wake" if STATE.get("acq_job") else "suspend"), pool="gpu0"))
     tgs = tts_gpu_state()
-    pool.append(dict(nm="qwen3-tts-0.6b", tag="tts", st="run" if tgs == 1 else ("sleep" if tgs == 0 else "idle"), pool="gpu0"))
-    pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else "idle", pool="gpu1"))
+    pool.append(dict(nm="qwen3-tts-0.6b", tag="tts", st="run" if tgs == 1 else ("suspend" if tgs == 0 else "idle"), pool="gpu0"))
+    pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else "idle", pool="gpu0+gpu1"))
     wrun = "whisper" in subprocess.run(["bash", "-c", "ps -eo args | grep -o '[w]hisper-cli'"], capture_output=True, text=True).stdout
     pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if wrun else "idle", pool="gpu1"))
+    NEED_MB = {"minicpm": 9400, "ornith": 5500, "llmlingua": 1500, "qwen3-tts": 1300,
+               "sdxl-lightning": 3000, "whisper": 1600, "lfm3": 2000, "b25-text": 3500,
+               "flux3-klein": 7500, "flux-dev": 7000, "orpheus": 2500, "kokoro": 900,
+               "piper": 300, "chatter": 4000}
+    for _p in pool:
+        _k = (_p.get("nm") or "").lower()
+        _p["need_mb"] = next((mb for a, mb in NEED_MB.items() if a in _k), 2200)
     tasks = []
     for k, j in STATE["jobs"].items():
         if j["state"] not in ("running", "queued", "delayed"): continue
@@ -790,6 +818,8 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
             if not admit(ex, KINDS[kind]["prio"]):
                 return self._send(429, {"error": "pool busy with heavier jobs", "pool": EXEC_POOL[ex]})
+            if ex == "tts_qwen":
+                free_vram_for()
             if ex == "tts_qwen" and not ensure_tts_room():
                 return self._send(503, {"error": "tts room unavailable"})
             jid, _ = new_job(kind, ex, client="proxy"); mark(jid, "running")
@@ -803,6 +833,17 @@ class H(BaseHTTPRequestHandler):
                     swap_resume(); STATE["swap_paused"] = False
                     ev("proxy: swap снят с паузы под LLM-запрос")
                     if STATE.get("kv_pending"): kv_restore(STATE["kv_pending"])
+                prev = STATE.get("llm_last")
+                if model and prev and prev != model:
+                    try:
+                        http(SWAP + "/api/models/unload", data=json.dumps({"model_id": prev}).encode(), tmo=15)
+                        ev(f"proxy: пред-выгрузка {os.path.basename(prev)} под {os.path.basename(model)}")
+                        for _ in range(20):
+                            v = int(open("/sys/class/drm/card2/device/mem_info_vram_used").read())
+                            if v < 1_500_000_000: break
+                            time.sleep(0.5)
+                    except Exception as e:
+                        ev(f"proxy pre-unload fail: {e}")
             try:
                 out = http(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
                 if ex == "llm_pool" and model:
