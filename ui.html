@@ -433,12 +433,13 @@ function render(d){
     $('util'+i).innerHTML=`<b>${c.busy??0}</b>%`;
     $('ubar'+i).style.width=(c.busy||0)+'%';
     const box=$('gpuBox'+i);
-    box.classList.toggle('idle',!(c.busy>0||c.state==='running'));
+    box.classList.toggle('idle',!(c.busy>0||c.state==='run'||c.state==='paused'));
+    if(c.state==='paused'){$('runTask'+i).textContent='диффузия на паузе';}
     const cur=c.cur;
     if(cur){
       $('run'+i).style.display='';
       $('runModel'+i).textContent=cur.kind||cur.model||'job';
-      $('runTask'+i).textContent='#'+(cur.jid??cur.id??'?')+' · '+(cur.ex||cur.exec||'')+' · '+dur(cur.elapsed??cur.t);
+      $('runTask'+i).textContent='#'+(cur.jid??cur.id??'?')+' · '+(cur.kind||'')+' · '+dur(cur.elapsed)+'/'+dur(cur.left)+' осталось';
     } else $('run'+i).style.display='none';
   }
 
@@ -448,7 +449,7 @@ function render(d){
     const items=pool.filter(p=>(p.pool||'gpu0')==='gpu'+i);
     $('pool'+i+'n').textContent=items.length;
     $('pool'+i).innerHTML=items.map(p=>{
-      const cls=p.st==='running'?'active':(p.st==='loading'?'loading':'');
+      const cls=p.st==='run'?'active':((p.st==='sleep'||p.st==='wake')?'loading':'');
       return `<div class="model ${cls}"><span class="bar-l"></span><span class="nm">${esc(p.nm)}</span><span class="tag">${esc(p.tag||'')}${p.st!=='idle'&&p.st!=='sleep'?' · '+esc(p.st):''}</span></div>`;
     }).join('')||'<div class="empty">—</div>';
   }
