@@ -1,0 +1,12 @@
+# Минимальный профиль llama-swap: --slot-save-path ОБЯЗАТЕЛЕН для KV-чекпойнт-прерывания.
+# (полный рабочий набор флагов зависит от модели/бэкенда)
+default_keep_alive: -1
+swap_mode: unload-and-load
+models:
+  - model: /opt/models/MyLLM-Q4_K_M.gguf
+    name: MyLLM
+    cmd: >-
+      llama-server -m /opt/models/MyLLM-Q4_K_M.gguf --jinja -c 32768
+      --flash-attn on --slot-save-path /home/boxuser/slot_saves
+    env:
+      - HSA_OVERRIDE_GFX_VERSION=10.3.0
