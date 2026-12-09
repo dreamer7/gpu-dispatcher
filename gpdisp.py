@@ -155,7 +155,7 @@ def history_list(n=100):
         con = _db()
         for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
             out.append(dict(id=r[0], kind=r[1], exec=r[2], prio=r[3], state=r[4], client=r[5],
-                            gpu=("480" if r[2] == "img_480" else "6700"),
+                            gpu=(None if r[9] is None else ("480" if r[2] == "img_480" else "6700")),
                             t0=r[6], t_start=r[9], dur_s=(round(r[7], 1) if r[7] else None),
                             elapsed=(round(time.time() - r[6], 1) if r[4] == "running" and r[6] else None),
                             err=(r[8] or "")[:120]))
@@ -764,6 +764,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 body = open("/home/ph7/gpu-dispatcher/ui.html", "rb").read()
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, max-age=0")
                 self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             except Exception: self._send(404, {"error": "no ui.html"})
         elif self.path.startswith("/ui/status") or self.path.startswith("/status"):

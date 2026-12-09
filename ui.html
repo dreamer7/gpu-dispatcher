@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GPU-диспетчер — очереди очередей</title>
+<title>GPU-диспетчер — очереди очередей · v18.1</title>
 <style>
 :root{--bg:#0a0a0a;--panel:#111827;--panel2:#0d1420;--ink:#e5e7eb;--dim:#6b7280;
 --hot:#7dd3fc;--warm:#fbbf24;--idle:#4b5563;--green:#34d399;--red:#f87171;--cyan:#38bdf8;--fuchsia:#e879f9;
@@ -237,8 +237,8 @@ async function tick(){
     s.hist.map(h=>{const st=stLbl[h.state]||h.state;
       return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
       <b>#${h.id}</b><span class="h-name">${esc(h.kind)} ${esc(h.model||'')}</span>
-      <span class="h-t">${hhmm(h.t0)}</span><span class="h-t">${h.t_start?hhmm(h.t_start):'—'}</span>
-      <span class="h-gpu">${h.gpu||''}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
+      <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmm(h.t0)}</span><span class="h-t">${h.t_start?hhmm(h.t_start):'—'}</span>
+      <span class="h-gpu">${h.gpu||'—'}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
       <span class="h-st">${st}</span></div>`;}).join("");
 
   document.getElementById("slots").innerHTML =
