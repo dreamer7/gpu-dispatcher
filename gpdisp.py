@@ -670,7 +670,10 @@ def ui_status():
                      st="run" if g.get("gate_on_gpu") else ("wake" if STATE.get("acq_job") else "suspend"), pool="gpu0"))
     tgs = tts_gpu_state()
     pool.append(dict(nm="qwen3-tts-0.6b", tag="tts", st="run" if tgs == 1 else ("suspend" if tgs == 0 else "idle"), pool="gpu0"))
-    pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else "idle", pool="gpu0+gpu1"))
+    vram48 = 0
+    try: vram48 = int(open("/sys/class/drm/card1/device/mem_info_vram_used").read()) // 1048576
+    except Exception: pass
+    pool.append(dict(nm="sdxl-lightning-4step", tag="diff", st="run" if run48 else ("warm" if vram48 > 3000 else "idle"), pool="gpu0+gpu1"))
     wrun = "whisper" in subprocess.run(["bash", "-c", "ps -eo args | grep -o '[w]hisper-cli'"], capture_output=True, text=True).stdout
     pool.append(dict(nm="whisper-v3-turbo", tag="stt", st="run" if wrun else "idle", pool="gpu1"))
     NEED_MB = {"minicpm": 9400, "ornith": 5500, "llmlingua": 1500, "qwen3-tts": 1300,
