@@ -167,6 +167,15 @@ def metrics_text():
           f'client="{j["client"]}",hhmm="{time.strftime("%H:%M:%S", time.localtime(j["t0"] or 0))}",dur="{j["dur_s"] or j["elapsed"] or ""}",err="{san(j["err"])}"', 1)
     return "\n".join(L) + "\n"
 
+_QTAIL = re.compile(r"[-_](?:IQ\d+[A-Za-z0-9_]*|Q\d+[A-Za-z0-9_]*|FF16|BF16|F16|FP16|F32)$", re.I)
+_EXT = re.compile(r"\.(?:gguf|safetensors|bin|onnx)$", re.I)
+
+def _short_model(m):
+    """Qwen3VL-8B-Instruct-Q4_K_M.gguf -> Qwen3VL-8B-Instruct (квант и так понятен, оператор 10.12)"""
+    if not m:
+        return m
+    return _QTAIL.sub("", _EXT.sub("", str(m)))
+
 def history_list(n=100):
     out = []
     try:
@@ -174,9 +183,9 @@ def history_list(n=100):
         for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start,model FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
             out.append(dict(id=r[0], kind=r[1], exec=r[2], prio=r[3], state=r[4], client=r[5],
                             gpu=(None if r[9] is None else ("480" if r[2] == "img_480" else "6700")),
-                            t0=r[6], t_start=r[9], dur_s=(round(r[7], 1) if r[7] else None),
-                            elapsed=(round(time.time() - r[6], 1) if r[4] == "running" and r[6] else None),
-                            model=(r[10] or ""),
+                            t0=r[6], t_start=r[9],                            dur_s=(round(r[7], 2) if r[7] else None),
+                            elapsed=(round(time.time() - r[6], 2) if r[4] == "running" and r[6] else None),
+                            model=_short_model(r[10] or ""),
                             err=(r[8] or "")[:120]))
         con.close()
     except Exception: pass
@@ -368,14 +377,14 @@ def comp_stats():
                 fails.append({"ts": a["ts"], "src": a.get("src", "?"),
                               "reason": "гейт не вернул сжатие", "action": "ушла в фоллбэк"})
         else:
-            used.add(gi); done.append(gate[gi])
+            used.add(gi); done.append({**gate[gi], "src": a.get("src") or "тест"})
     return {"date": time.strftime("%d.%m", time.gmtime(now + 5 * 3600)),
             "attempts": len(acq), "done": len(done),
             "pct": round(100 * len(done) / len(acq)) if acq else None,
             "avg_s": round(sum(e["ms"] for e in done) / len(done) / 1000.0, 1) if done else 0,
             "avg_ratio": round(sum(e["ratio"] for e in done) / len(done), 2) if done else 0,
             "chars_today": sum(e.get("chars", 0) for e in done),
-            "last": [{k: e.get(k) for k in ("ts", "ratio", "ms", "chars", "out", "wake_ms", "rate")}
+            "last": [{k: e.get(k) for k in ("ts", "ratio", "ms", "chars", "out", "wake_ms", "rate", "src")}
                      for e in sorted(done, key=lambda x: x["ts"], reverse=True)[:10]],
             "fails": sorted(fails, key=lambda x: x["ts"], reverse=True)[:10]}
 _GC = CFG.get("gc", {})
@@ -784,7 +793,7 @@ def ui_status():
         k, j = sorted(js, key=lambda x: x[1]["t0"])[0]
         mdl = j.get("model") or {"img_480": "sdxl-lightning-4step", "tts_qwen": "qwen3-tts-0.6b",
                                  "compress_gate": "llmlingua-2"}.get(j["ex"], "")
-        return dict(id=k, kind=j["kind"], model=mdl, left=round(max(0, j["est_end"] - now)),
+        return dict(id=k, kind=j["kind"], model=_short_model(mdl), left=round(max(0, j["est_end"] - now)),
                     elapsed=round(now - j["t0"], 1))
     u67 = _num(VRAM6700); u48 = _num(VRAM480)
     fans = _amdgpu_fans()
@@ -792,6 +801,25 @@ def ui_status():
     # с прогнозом старта от «сейчас»]; длительности — EMA измеренного, иначе дефолт класса.
     # Цепочки исполнителей независимы (gate/tts идут параллельно llm_pool, если VRAM позволяет).
     EX_CARD = {"llm_pool": "gpu0", "compress_gate": "gpu0", "tts_qwen": "gpu0", "img_480": "gpu1"}
+    WINDOW_S = 120  # шкала плана: от -120 с (минувшее) до +120 с (план), оператор 10.12
+    # недавнее (минувшее окно): завершённые/фейлы/отменённые за последние WINDOW_S секунд
+    past = {"gpu0": [], "gpu1": []}
+    try:
+        con = _db()
+        for r in con.execute("SELECT kind,ex,prio,t_start,dur,state,model FROM jobs "
+                             "WHERE t_start IS NOT NULL AND state<>'running' AND client<>'demo' "
+                             "AND t_start>? ORDER BY t_start DESC LIMIT 15", (now - WINDOW_S - 10,)):
+            cd = EX_CARD.get(r[1])
+            if not cd:
+                continue
+            end = (r[3] + (r[4] or 0)) if r[4] else now
+            if end < now - WINDOW_S:
+                continue
+            past[cd].append(dict(kind=r[0], ex=r[1], prio=r[2], rel=round(r[3] - now, 1),
+                                 dur=round((r[4] or (now - r[3])), 2), state=r[5], model=_short_model(r[6] or "")))
+        con.close()
+    except Exception:
+        pass
     plan = {"gpu0": [], "gpu1": []}
     for ex in ("llm_pool", "compress_gate", "tts_qwen", "img_480"):
         js = [(k, j) for k, j in STATE["jobs"].items()
@@ -804,14 +832,14 @@ def ui_status():
             if j["state"] == "running":
                 left = max(0.0, j["est_end"] - now)
                 chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=0, dur=round(left),
-                                  elapsed=round(now - j["t0"], 1), running=True, model=j.get("model", "")))
+                                  elapsed=round(now - j["t0"], 2), running=True, model=_short_model(j.get("model", ""))))
                 off = left
             else:
                 d = STATE["ema"].get(j["kind"] + ":" + j["ex"]) or KINDS[j["kind"]].get("dur", 15)
-                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=round(off), dur=round(d), running=False))
+                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=round(off), dur=round(d, 2), running=False))
                 off += d
-        if chain:
-            plan[EX_CARD[ex]].append(dict(ex=ex, chain=chain))
+        pl = [x for x in past[EX_CARD[ex]] if x["ex"] == ex]
+        plan[EX_CARD[ex]].append(dict(ex=ex, chain=chain, past=pl))  # пустые тоже: ряды не скачут
     run67 = cur(("compress_gate", "llm_pool", "tts_qwen")); run48 = cur(("img_480",))
     paused = os.path.exists(PAUSE_FILE_6700)
     cards = [

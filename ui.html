@@ -121,10 +121,19 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .plan-ch{display:flex;align-items:center;gap:6px;margin:5px 0}
 .plan-lab{width:92px;font-size:10.5px;color:var(--dim);text-align:right}
 .plan-bars{display:flex;height:17px;border-radius:3px;overflow:hidden;background:#0b1017;flex:1;position:relative}
+.plan-bars.abs{background-image:linear-gradient(90deg,transparent calc(25% - 1px),#16202b 25%,transparent calc(25% + 1px)),
+  linear-gradient(90deg,transparent calc(75% - 1px),#16202b 75%,transparent calc(75% + 1px))}
 .plan-bar{height:100%;display:flex;align-items:center;justify-content:center;font-size:9px;color:#0b0f14;white-space:nowrap;overflow:hidden;border-right:1px solid #0b1017}
 .plan-bar.now{outline:1px solid #e5e7eb;outline-offset:-1px}
-.plan-tick{position:absolute;top:0;bottom:0;left:0;width:2px;background:#e5e7eb}
+.pab{position:absolute;top:2px;bottom:2px;border-radius:2px;font-size:8.5px;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#0b0f14}
+.pab.past{opacity:.55;color:#e5e7eb}
+.pab.past.ok{background:#10b981}.pab.past.bad{background:#ef4444}.pab.past.dim{background:#4b5563}
+.pab.fut{opacity:.78}.pab.run{outline:1px solid #e5e7eb;outline-offset:-1px;z-index:2}
+.plan-tick{position:absolute;top:0;bottom:0;width:2px;background:#e5e7eb}
+.plan-tick.mid{left:50%}
+.plan-axis{display:flex;justify-content:space-between;font-size:9px;color:#4b5563;margin:0 40px 2px 98px}
 .plan-t0{font-size:9px;color:var(--dim);width:34px}
+.model.run{background:linear-gradient(90deg,rgba(59,130,246,.16),transparent 55%)}
 </style>
 </head>
 <body>
@@ -190,11 +199,12 @@ const POOL_MODELS = {
   gpu1:[{nm:"sdxl-lightning-4step",tag:"diff"},{nm:"whisper-v3-turbo",tag:"stt"}],
 };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmt = s => s >= 60 ? Math.floor(s/60)+"м" + (s%60? " "+(s%60)+"с":"") : s+"с";
+const fmt = s => { s = Math.round(s * 100) / 100; return s >= 60 ? Math.floor(s/60)+"м" + (s%60? " "+(Math.round((s%60)*100)/100)+"с":"") : s+"с"; };
 const hhmm = t => { const d = new Date(t*1000); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); };
 const hhmmD = t => { const d = new Date(t*1000), n = new Date(), p = x => String(x).padStart(2,"0");
   return (d.getDate()===n.getDate() && d.getMonth()===n.getMonth()) ? hhmm(t) : p(d.getDate())+"."+p(d.getMonth()+1)+" "+hhmm(t); };
-let histBig=false, histBigData=null;  // история: 12 по умолчанию, кнопкой — последние 50 со скроллом
+let histBig=false, histBigData=null;  // история: 12 по умолчанию, кнопкой «показать 50» со скроллом
+let ACT=null;                          // текущая задача 6700 (для подписи у активной модели в пуле)
 
 function gpu(g, gi){
   const vram = g.vram_used / g.vram_total;  // MiB/MiB
@@ -203,7 +213,7 @@ function gpu(g, gi){
   const loadCol = busy > 85 ? "var(--red)" : (busy > 50 ? "var(--warm)" : "var(--green)");
   return `<div class="gpu-head"><b>GPU ${gi} · ${esc(g.name)}</b><span class="model-now">${cur ? esc(cur.kind + (cur.model ? " · " + cur.model : "")) : "нет задач"}</span>
     </div>
-  <div class="gl" style="margin:-2px 0 2px"><span>Загрузка ядра ${g.state==='paused'?"<b style=color:var(--warm)>(пауза)</b>":""}</span><span>${busy}%</span></div>
+  <div class="gl" style="margin:-2px 0 2px"><span>Загрузка ядра ${g.state==='paused'?"<b style=color:var(--warm)>(пауза)</b>":""}</span><span>${busy}%${!cur && busy>85 ? ' <span style="color:var(--dim);font-size:9px">HIP-резидент, задач нет</span>' : ""}</span></div>
   <div class="bigbar"><div style="width:${Math.max(2, busy)}%;background:${loadCol}"></div></div>
   <div class="mgrid">
     <div class="mcell"><span>Темп. ядра</span><b>${g.temp_c != null ? g.temp_c + "°C" : "—"}</b></div>
@@ -220,8 +230,9 @@ function gpu(g, gi){
 function poolRow(m){
   const stc = {run:"run", hot:"run", warm:"warm", suspend:"suspend", idle:"idle", sleep:"suspend", wake:"warm", loading:"warm"}[m.st] || "idle";
   const label = {run:"активна", hot:"активна", warm:"тёплая (в VRAM)", suspend:"в RAM (суспенд)", idle:"офлайн", sleep:"в RAM (суспенд)", wake:"просыпается", loading:"загрузка"}[m.st] || m.st;
+  const act = m.st === "run" && ACT ? ` <span style="color:var(--hot);font-weight:bold" title="задача, которая идёт на этой модели прямо сейчас">⚡ #${ACT.id} ${esc(ACT.kind)}</span>` : "";
   return `<div class="model ${stc}"><span class="bar-l"></span><div class="m-wrap">
-    <div class="nm">${esc(m.nm)}</div>
+    <div class="nm">${esc(m.nm)}${act}</div>
     <div class="sub"><span>${esc(m.tag||"")} · ${esc(m.pool||"")}</span><b>${esc(label)}</b></div>
   </div></div>`;
 }
@@ -231,6 +242,7 @@ async function tick(){
   try { s = await (await fetch("/ui/status")).json(); }
   catch(e){ document.getElementById("hb").className = "dot down"; return; }
   document.getElementById("hb").className = "dot";
+  ACT = (s.cards.find(c=>c.id==="gpu0")||{}).cur || null;
   document.getElementById("hstat").textContent = new Date().toTimeString().slice(0,8) + " uptime " + fmt(s.uptime);
   document.getElementById("hsub").textContent = "  ·  " + s.pool.map(p=>`${p.nm}:${p.st}`).join("  ");
   document.getElementById("badge").textContent = "приоритет 0-99 (0 = макс)";
@@ -306,25 +318,34 @@ async function tick(){
       return `<div class="model idle"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(m.nm)} <span style="color:#6b7280">${m.need_mb||"?"} МБ</span></div><div class="vcols">${lines}</div></div></div>`;
     }).join("");
 
-  // план выполнения: цепочки исполнителей от «сейчас»; цвет = приоритет (красный <20, оранжевый <40, синий),
-  // обведённый бар = идёт прямо сейчас (в title — сколько уже и сколько осталось)
+  // план выполнения: шкала −120…+120 с от «сейчас» (осевая тиксина по центру);
+  // слева — что завершилось за последние 2 мин (✓ ok, ✗ fail), справа — план;
+  // цвет будущих = приоритет, обведённый ▶ = идёт сейчас
   const prColor = p => p < 20 ? "#ef4444" : (p < 40 ? "#f59e0b" : "#3b82f6");
-  document.getElementById("plan").innerHTML = s.cards.map(c=>{
-    const pl = c.plan || [];
-    if (!pl.length) return `<div class="plan-ch"><span class="plan-lab">${c.name}</span><span style="font-size:10px;color:var(--dim)">цепочки свободны</span></div>`;
-    return pl.map(ch=>{
-      const tot = ch.chain.reduce((a,b)=>a+b.dur,0);
-      const scale = 300/Math.max(tot,30);
-      const bars = ch.chain.map(b=>{
-        const w = Math.max(7, b.dur*scale);
-        const t = b.running ? `${b.kind} — идёт ${b.elapsed} с, осталось ${b.dur} с`
-                            : `${b.kind} · prio ${b.prio} · старт через ${b.t0} с · ~${b.dur} с`;
-        const lbl = w > 40 ? `${b.kind} ${b.dur}с` : (w > 12 ? b.dur+"с" : "");
-        return `<div class="plan-bar${b.running?" now":""}" style="width:${w}px;background:${prColor(b.prio)}" title="${esc(t)}">${lbl}</div>`;
+  const WIN = 120, pctf = s => ((s + WIN) / (2 * WIN) * 100);
+  const pabar = (rel, dur, cls, title, txt, bg) => {
+    const l = pctf(rel), r = pctf(rel + dur);
+    if (r - l < 0.8 || l > 100 || r < 0) return "";
+    return `<div class="pab ${cls}" style="left:${Math.max(0,l).toFixed(2)}%;width:${Math.min(100,r-l).toFixed(2)}%${bg?";background:"+bg:""}" title="${esc(title)}">${txt}</div>`;
+  };
+  document.getElementById("plan").innerHTML =
+    `<div class="plan-axis"><span>−2м</span><span>−1м</span><span>сейчас</span><span>+1м</span><span>+2м</span></div>` +
+    s.cards.map(c=>{
+      const pl = c.plan || [];
+      if (!pl.length) return `<div class="plan-ch"><span class="plan-lab">${c.name}</span><span style="font-size:10px;color:var(--dim)">задач не было и нет</span></div>`;
+      return pl.map(ch=>{
+        const past = (ch.past || []).map(b=>{
+          const cls = b.state === "done" ? "past ok" : (b.state === "failed" ? "past bad" : "past dim");
+          const ic = b.state === "done" ? "✓" : (b.state === "failed" ? "✗" : "·");
+          return pabar(b.rel, b.dur, cls, `${b.kind}${b.model ? " · " + b.model : ""} — ${b.state === "done" ? "выполнено" : b.state} — ${b.dur} с`, b.dur > 10 ? ic + " " + b.kind : ic);
+        }).join("");
+        const fut = ch.chain.map(b=>{
+          if (b.running) return pabar(-b.elapsed, b.elapsed + b.dur, "run", `${b.kind}${b.model ? " на " + b.model : ""} — идёт ${b.elapsed} с, осталось ~${b.dur} с`, "▶ " + b.kind, prColor(b.prio));
+          return pabar(b.t0, b.dur, "fut", `${b.kind} · prio ${b.prio} · старт через ${b.t0} с · ~${b.dur} с`, b.dur >= 8 ? b.dur + "с" : "", prColor(b.prio));
+        }).join("");
+        return `<div class="plan-ch"><span class="plan-lab">${c.name} · ${ch.ex.replace("_"," ")}</span><div class="plan-bars abs"><div class="plan-tick mid"></div>${past}${fut}</div><span class="plan-t0">${ch.chain.length ? "→" + fmt(ch.chain.reduce((a,b)=>a+b.dur,0)) : ""}</span></div>`;
       }).join("");
-      return `<div class="plan-ch"><span class="plan-lab">${c.name} · ${ch.ex.replace("_"," ")}</span><div class="plan-bars"><div class="plan-tick"></div>${bars}</div><span class="plan-t0">≈${fmt(tot)}</span></div>`;
     }).join("");
-  }).join("");
 
   document.getElementById("log").innerHTML =
     s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
@@ -337,7 +358,7 @@ async function tick(){
       `всего ${cs.attempts} · гейт выполнил ${cs.done}${cs.pct != null ? " (" + cs.pct + "%)" : ""} · среднее ${cs.avg_s} с · сжатие ×${cs.avg_ratio}`;
     const kk = n => n >= 1000 ? Math.round(n / 1000) + "K" : String(n);
     document.getElementById("compList").innerHTML =
-      ((cs.last || []).map(e=>`<div><span style="color:#10b981">${hhmm(e.ts)}  ×${e.ratio}  ${fmt(Math.round(e.ms/1000))}с  ${kk(e.chars)}→${kk(e.out)} симв${e.wake_ms ? "  (wake " + e.wake_ms + "мс)" : ""}</span></div>`).join("")
+      ((cs.last || []).map(e=>`<div><span style="color:#10b981">${hhmm(e.ts)}  [${esc(e.src||"тест")}]  ×${e.ratio}  ${fmt(Math.round(e.ms/1000))}с  ${kk(e.chars)}→${kk(e.out)} симв${e.wake_ms ? "  (wake " + e.wake_ms + "мс)" : ""}</span></div>`).join("")
        + (cs.fails || []).map(e=>`<div><span style="color:#ef4444">${hhmm(e.ts)}  ${esc(e.src)} — ${esc(e.reason)} — ${esc(e.action)}</span></div>`).join(""))
       || "сегодня обращений не было";
   } catch {}
