@@ -171,11 +171,12 @@ def history_list(n=100):
     out = []
     try:
         con = _db()
-        for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
+        for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start,model FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
             out.append(dict(id=r[0], kind=r[1], exec=r[2], prio=r[3], state=r[4], client=r[5],
                             gpu=(None if r[9] is None else ("480" if r[2] == "img_480" else "6700")),
                             t0=r[6], t_start=r[9], dur_s=(round(r[7], 1) if r[7] else None),
                             elapsed=(round(time.time() - r[6], 1) if r[4] == "running" and r[6] else None),
+                            model=(r[10] or ""),
                             err=(r[8] or "")[:120]))
         con.close()
     except Exception: pass
@@ -409,13 +410,17 @@ def _db():
     con.execute("CREATE TABLE IF NOT EXISTS events(t INT, msg TEXT)")
     try: con.execute("ALTER TABLE jobs ADD COLUMN t_start REAL")
     except Exception: pass
+    try: con.execute("ALTER TABLE jobs ADD COLUMN model TEXT")
+    except Exception: pass
     return con
 
 def _journal(jid, j, err=None):
+    mdl = j.get("model") or {"img_480": "SDXL-Lightning", "tts_qwen": "qwen3-tts-0.6b",
+                             "compress_gate": "llmlingua-2"}.get(j["ex"], "")
     try:
         con = _db()
-        con.execute("INSERT OR REPLACE INTO jobs(id,kind,ex,prio,state,client,t0,dur,err,t_start) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (jid, j["kind"], j["ex"], KINDS[j["kind"]]["prio"], j["state"], j.get("client",""), j["t0"], j["dur"], err, j.get("t_start")))
+        con.execute("INSERT OR REPLACE INTO jobs(id,kind,ex,prio,state,client,t0,dur,err,t_start,model) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (jid, j["kind"], j["ex"], KINDS[j["kind"]]["prio"], j["state"], j.get("client",""), j["t0"], j["dur"], err, j.get("t_start"), mdl))
         con.commit(); con.close()
     except Exception as e:
         ev(f"_journal FAIL #{jid}: {e}")  # раньше глоталось молча — история и встала (10.12)
@@ -704,7 +709,7 @@ def ensure_gate_ready(max_wait=90):
             ok = wake_gate()
         if ok:
             # блокируем admission пула на время сжатия: фиктивный running-билет compress
-            jid, _ = new_job("compress", "compress_gate", client="acquire"); mark(jid, "running")
+            jid, _ = new_job("compress", "compress_gate", client="acquire"); STATE["jobs"][jid]["model"] = "llmlingua-2"; mark(jid, "running")
             STATE["acq_job"] = jid
             threading.Timer(3.0, restore_warm).start()
         return dict(ok=ok, waited_s=int(time.time() - t0), paused_diffusion=paused_diffusion,
@@ -758,7 +763,15 @@ def _amdgpu_fans():
             drms = [d for d in os.listdir(os.path.join(h, "device", "drm")) if re.match(r"card\d+$", d)]
             if not drms: continue
             rpm = int(open(h + "/fan1_input").read()); mx = int(open(h + "/fan1_max").read() or 1)
-            out[drms[0]] = dict(rpm=rpm, pct=(min(100, round(100 * rpm / mx)) if mx else 0))
+            d = dict(rpm=rpm, pct=(min(100, round(100 * rpm / mx)) if mx else 0))
+            try: d["temp_c"] = round(int(open(h + "/temp1_input").read()) / 1000)
+            except Exception: pass
+            try:
+                for fn in ("power1_average", "power1_input"):
+                    try: d["pow_w"] = round(int(open(h + "/" + fn).read()) / 1e6, 1); break
+                    except FileNotFoundError: continue
+            except Exception: pass
+            out[drms[0]] = d
         except Exception: pass
     return out
 
@@ -804,9 +817,11 @@ def ui_status():
     cards = [
         dict(id="gpu0", name="RX 6700", vram_used=max(0, u67) // 1048576, vram_total=t67 // 1048576,
              busy=_num(GPU6700_BUSY), state="paused" if (paused and run67) else ("run" if run67 else "idle"),
-             cur=run67, plan=plan["gpu0"], fan=fans.get("card2", dict(rpm=0, pct=0))),
+             cur=run67, plan=plan["gpu0"], fan=fans.get("card2", dict(rpm=0, pct=0)),
+             temp_c=fans.get("card2", {}).get("temp_c"), power_w=fans.get("card2", {}).get("pow_w")),
         dict(id="gpu1", name="RX 480", vram_used=max(0, u48) // 1048576, vram_total=t48 // 1048576,
-             busy=_num(GPU480_BUSY), state="run" if run48 else "idle", cur=run48, plan=plan["gpu1"], fan=fans.get("card1", dict(rpm=0, pct=0))),
+             busy=_num(GPU480_BUSY), state="run" if run48 else "idle",             cur=run48, plan=plan["gpu1"], fan=fans.get("card1", dict(rpm=0, pct=0)),
+             temp_c=fans.get("card1", {}).get("temp_c"), power_w=fans.get("card1", {}).get("pow_w")),
     ]
     # пул моделей 6700: swap running + гейт + tts; статусы run/wake/sleep/idle
     pool = []
@@ -1011,10 +1026,10 @@ class H(BaseHTTPRequestHandler):
             jid, _ = new_job(kind, ex, client="proxy"); mark(jid, "running")
             t0 = time.time()
             model = None
+            try: model = json.loads(raw).get("model")
+            except Exception: pass
+            if model: STATE["jobs"][jid]["model"] = os.path.basename(str(model))
             if ex == "llm_pool":
-                try: model = json.loads(raw).get("model")
-                except Exception: pass
-                if model: STATE["jobs"][jid]["model"] = os.path.basename(model)
                 if STATE.get("swap_paused"):
                     swap_resume(); STATE["swap_paused"] = False
                     ev("proxy: swap снят с паузы под LLM-запрос")

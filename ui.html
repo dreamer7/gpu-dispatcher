@@ -47,6 +47,17 @@ h2{margin:0 0 8px;font-size:10.5px;font-weight:600;letter-spacing:1.6px;text-tra
 .fanpct{position:absolute;top:4px;right:8px;font-family:var(--mono);font-size:10.5px;color:var(--warm)}
 .loaded{display:flex;flex-wrap:wrap;gap:4px 10px;margin:3px 0 5px;font-family:var(--mono);font-size:10px;color:var(--dim)}
 .loaded b{color:var(--hot)}
+.bigbar{height:22px;background:#0b1017;border:1px solid #1f2937;border-radius:5px;overflow:hidden;margin:2px 0 7px}
+.bigbar>div{height:100%;border-radius:4px;transition:width .4s}
+.mgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 6px}
+.mcell{background:#0e151d;border:1px solid #1f2937;border-radius:6px;padding:5px 7px;font-size:9.5px;color:var(--dim);min-width:0}
+.mcell b{display:block;font-family:var(--mono);font-size:11.5px;color:var(--ink);margin-top:2px;white-space:nowrap}
+.fanbox{display:flex;gap:8px;justify-content:flex-start;margin-top:2px;height:auto;border:none;background:none;box-shadow:none}
+.fanbox::after{display:none}
+.fanbox .fan{width:16px;height:16px}
+.curline{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin:2px 0 4px}
+.curline b{color:var(--hot)}
+.hist-row .h-model{min-width:108px;font-size:9.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vcols{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
 .vcols .fit{color:var(--green)}
 .vcols .nofit{color:var(--red)}
@@ -187,16 +198,22 @@ let histBig=false, histBigData=null;  // история: 12 по умолчан�
 
 function gpu(g, gi){
   const vram = g.vram_used / g.vram_total;  // MiB/MiB
-  return `<div class="gpu-head"><b>${esc(g.name)}</b><span class="model-now">${esc(g.cur||"")}</span>
+  const cur = g.cur;                        // {kind,model,left,elapsed} | null
+  const busy = g.busy || 0;
+  const loadCol = busy > 85 ? "var(--red)" : (busy > 50 ? "var(--warm)" : "var(--green)");
+  return `<div class="gpu-head"><b>GPU ${gi} · ${esc(g.name)}</b><span class="model-now">${cur ? esc(cur.kind + (cur.model ? " · " + cur.model : "")) : "нет задач"}</span>
     </div>
-  <div class="gpu-art"><div class="fan f0"></div><div class="fan f1"></div>
-    <span class="fanpct">${g.fan?g.fan.rpm+" rpm":"–"}</span></div>
-  <div class="gauge">
-    <div class="seg ${g.state==='run'?'run':g.state==='paused'?'paused':'idle'}" style="width:${g.state==='idle'||g.state==='paused'?100:Math.min(g.busy,100)}%"></div>
+  <div class="gl" style="margin:-2px 0 2px"><span>Загрузка ядра ${g.state==='paused'?"<b style=color:var(--warm)>(пауза)</b>":""}</span><span>${busy}%</span></div>
+  <div class="bigbar"><div style="width:${Math.max(2, busy)}%;background:${loadCol}"></div></div>
+  <div class="mgrid">
+    <div class="mcell"><span>Темп. ядра</span><b>${g.temp_c != null ? g.temp_c + "°C" : "—"}</b></div>
+    <div class="mcell"><span>Использовано VRAM</span><b>${(g.vram_used/1024).toFixed(1)}/${Math.round(g.vram_total/1024)} ГБ</b></div>
+    <div class="mcell"><span>Мощность</span><b>${g.power_w != null ? g.power_w + " Вт" : "—"}</b></div>
+    <div class="mcell"><span>Вентилятор</span><b class="fanrpm">${g.fan ? g.fan.rpm + " об/мин" : "—"}</b>
+      <div class="gpu-art fanbox"><div class="fan f0"></div><div class="fan f1"></div></div></div>
   </div>
-  <div class="gl"><span>${g.state==='run'?g.busy+"% busy":g.state.toUpperCase()}</span><span>${(g.vram_used/1024).toFixed(1)}/${(g.vram_total/1024).toFixed(0)} GiB</span></div>
   <div class="vram"><div style="width:${(vram*100).toFixed(1)}%"></div></div>
-  <div class="gl" style="margin-top:6px"><span>VRAM ${Math.round(vram*100)}%</span><span>${g.model||""}</span></div>
+  <div class="curline">${cur ? `сейчас: <b>${esc(cur.kind)}</b>${cur.model ? " на " + esc(cur.model) : ""} · прошло ${cur.elapsed} с · осталось ~${cur.left} с` : "нет активных задач — цепочки свободны"}</div>
   <div class="loaded" id="ld${gi}"></div>`;
 }
 
@@ -262,10 +279,10 @@ async function tick(){
   const HE = document.getElementById("hist"), keepScroll = HE.scrollTop;
   const HBIG = (histBig && histBigData) ? histBigData : s.hist;
   HE.classList.toggle("big", histBig);
-  HE.innerHTML = `<h2 style="margin-top:0;display:flex;justify-content:space-between;align-items:center">История задач\n    <button id="histBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">${histBig?"свернуть (12)":"показать 50"}</button></h2>\n    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
+  HE.innerHTML = `<h2 style="margin-top:0;display:flex;justify-content:space-between;align-items:center">История задач\n    <button id="histBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">${histBig?"свернуть (12)":"показать 50"}</button></h2>\n    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-model">модель</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
     HBIG.map(h=>{const st=stLbl[h.state]||h.state;
       return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
-      <b>#${h.id}</b><span class="h-name">${esc(h.kind)} ${esc(h.model||'')}</span>
+      <b>#${h.id}</b><span class="h-name">${esc(h.kind)}</span><span class="h-model" title="модель, на которой выполнялась">${esc(h.model||"")}</span>
       <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmmD(h.t0)}</span><span class="h-t">${h.t_start?hhmmD(h.t_start):'—'}</span>
       <span class="h-gpu">${h.gpu||'—'}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
       <span class="h-st">${st}</span></div>`;}).join("");
