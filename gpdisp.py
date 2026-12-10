@@ -775,14 +775,38 @@ def ui_status():
                     elapsed=round(now - j["t0"], 1))
     u67 = _num(VRAM6700); u48 = _num(VRAM480)
     fans = _amdgpu_fans()
+    # план выполнения: для каждого исполнителя цепочка [остаток текущей | очередь по приоритету
+    # с прогнозом старта от «сейчас»]; длительности — EMA измеренного, иначе дефолт класса.
+    # Цепочки исполнителей независимы (gate/tts идут параллельно llm_pool, если VRAM позволяет).
+    EX_CARD = {"llm_pool": "gpu0", "compress_gate": "gpu0", "tts_qwen": "gpu0", "img_480": "gpu1"}
+    plan = {"gpu0": [], "gpu1": []}
+    for ex in ("llm_pool", "compress_gate", "tts_qwen", "img_480"):
+        js = [(k, j) for k, j in STATE["jobs"].items()
+              if j["ex"] == ex and j["state"] in ("running", "queued", "delayed")]
+        js.sort(key=lambda x: (0 if x[1]["state"] == "running" else 1,
+                               x[1].get("prio", KINDS[x[1]["kind"]]["prio"]), x[0]))
+        off = 0.0; chain = []
+        for k, j in js[:6]:
+            pr = j.get("prio", KINDS[j["kind"]]["prio"])
+            if j["state"] == "running":
+                left = max(0.0, j["est_end"] - now)
+                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=0, dur=round(left),
+                                  elapsed=round(now - j["t0"], 1), running=True, model=j.get("model", "")))
+                off = left
+            else:
+                d = STATE["ema"].get(j["kind"] + ":" + j["ex"]) or KINDS[j["kind"]].get("dur", 15)
+                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=round(off), dur=round(d), running=False))
+                off += d
+        if chain:
+            plan[EX_CARD[ex]].append(dict(ex=ex, chain=chain))
     run67 = cur(("compress_gate", "llm_pool", "tts_qwen")); run48 = cur(("img_480",))
     paused = os.path.exists(PAUSE_FILE_6700)
     cards = [
         dict(id="gpu0", name="RX 6700", vram_used=max(0, u67) // 1048576, vram_total=t67 // 1048576,
              busy=_num(GPU6700_BUSY), state="paused" if (paused and run67) else ("run" if run67 else "idle"),
-             cur=run67, fan=fans.get("card2", dict(rpm=0, pct=0))),
+             cur=run67, plan=plan["gpu0"], fan=fans.get("card2", dict(rpm=0, pct=0))),
         dict(id="gpu1", name="RX 480", vram_used=max(0, u48) // 1048576, vram_total=t48 // 1048576,
-             busy=_num(GPU480_BUSY), state="run" if run48 else "idle", cur=run48, fan=fans.get("card1", dict(rpm=0, pct=0))),
+             busy=_num(GPU480_BUSY), state="run" if run48 else "idle", cur=run48, plan=plan["gpu1"], fan=fans.get("card1", dict(rpm=0, pct=0))),
     ]
     # пул моделей 6700: swap running + гейт + tts; статусы run/wake/sleep/idle
     pool = []

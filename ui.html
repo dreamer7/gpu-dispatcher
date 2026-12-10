@@ -107,6 +107,13 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .badge{font-family:var(--mono);font-size:10.5px;border:1px solid #374151;border-radius:4px;padding:2px 6px;color:var(--warm)}
 @media (max-width:1400px){.grow-top{grid-template-columns:1fr 1fr}.grow-mid{grid-template-columns:1fr 1fr}}
 @media (max-width:820px){.grow-top,.grow-mid{grid-template-columns:1fr}}
+.plan-ch{display:flex;align-items:center;gap:6px;margin:5px 0}
+.plan-lab{width:92px;font-size:10.5px;color:var(--dim);text-align:right}
+.plan-bars{display:flex;height:17px;border-radius:3px;overflow:hidden;background:#0b1017;flex:1;position:relative}
+.plan-bar{height:100%;display:flex;align-items:center;justify-content:center;font-size:9px;color:#0b0f14;white-space:nowrap;overflow:hidden;border-right:1px solid #0b1017}
+.plan-bar.now{outline:1px solid #e5e7eb;outline-offset:-1px}
+.plan-tick{position:absolute;top:0;bottom:0;left:0;width:2px;background:#e5e7eb}
+.plan-t0{font-size:9px;color:var(--dim);width:34px}
 </style>
 </head>
 <body>
@@ -126,6 +133,10 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   </div>
 </section>
 <section class="grow grow-mid">
+<div class="panel">
+  <h2>План выполнения · <span style="text-transform:none;font-weight:normal;font-size:10px;color:var(--dim)">цепочки от текущего момента; цвет = приоритет, ширина = время</span></h2>
+  <div id="plan"></div>
+</div>
 <div class="panel"><h2 style="display:flex;justify-content:space-between;align-items:center">Хватит ли VRAM под модели
   <button id="vramBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">показать</button></h2>
   <div id="vramWrap" style="display:none">
@@ -277,6 +288,26 @@ async function tick(){
       }).join("");
       return `<div class="model idle"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(m.nm)} <span style="color:#6b7280">${m.need_mb||"?"} МБ</span></div><div class="vcols">${lines}</div></div></div>`;
     }).join("");
+
+  // план выполнения: цепочки исполнителей от «сейчас»; цвет = приоритет (красный <20, оранжевый <40, синий),
+  // обведённый бар = идёт прямо сейчас (в title — сколько уже и сколько осталось)
+  const prColor = p => p < 20 ? "#ef4444" : (p < 40 ? "#f59e0b" : "#3b82f6");
+  document.getElementById("plan").innerHTML = s.cards.map(c=>{
+    const pl = c.plan || [];
+    if (!pl.length) return `<div class="plan-ch"><span class="plan-lab">${c.name}</span><span style="font-size:10px;color:var(--dim)">цепочки свободны</span></div>`;
+    return pl.map(ch=>{
+      const tot = ch.chain.reduce((a,b)=>a+b.dur,0);
+      const scale = 300/Math.max(tot,30);
+      const bars = ch.chain.map(b=>{
+        const w = Math.max(7, b.dur*scale);
+        const t = b.running ? `${b.kind} — идёт ${b.elapsed} с, осталось ${b.dur} с`
+                            : `${b.kind} · prio ${b.prio} · старт через ${b.t0} с · ~${b.dur} с`;
+        const lbl = w > 40 ? `${b.kind} ${b.dur}с` : (w > 12 ? b.dur+"с" : "");
+        return `<div class="plan-bar${b.running?" now":""}" style="width:${w}px;background:${prColor(b.prio)}" title="${esc(t)}">${lbl}</div>`;
+      }).join("");
+      return `<div class="plan-ch"><span class="plan-lab">${c.name} · ${ch.ex.replace("_"," ")}</span><div class="plan-bars"><div class="plan-tick"></div>${bars}</div><span class="plan-t0">≈${fmt(tot)}</span></div>`;
+    }).join("");
+  }).join("");
 
   document.getElementById("log").innerHTML =
     s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
