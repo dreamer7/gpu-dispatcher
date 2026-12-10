@@ -90,6 +90,7 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .t-track.queued>div{background:repeating-linear-gradient(45deg,#6b7280 0 4px,#4b5563 4px 8px)}
 .t-meta{font-family:var(--mono);font-size:10.5px;color:var(--dim);min-width:150px;text-align:right}
 .hist{margin-top:10px;border-top:1px solid #1f2937;padding-top:6px}
+.hist.big{max-height:52vh;overflow-y:auto}
 .hist-row{display:flex;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--dim);padding:2.5px 0}
 .hist-row b{color:var(--dim);min-width:40px}
 .hist-row .h-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
@@ -158,6 +159,7 @@ const POOL_MODELS = {
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt = s => s >= 60 ? Math.floor(s/60)+"м" + (s%60? " "+(s%60)+"с":"") : s+"с";
 const hhmm = t => { const d = new Date(t*1000); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); };
+let histBig=false, histBigData=null;  // история: 12 по умолчанию, кнопкой — последние 50 со скроллом
 
 function gpu(g, gi){
   const vram = g.vram_used / g.vram_total;  // MiB/MiB
@@ -232,14 +234,22 @@ async function tick(){
   document.getElementById("eta").textContent = parts.join(" · ");
 
   const stLbl={done:"ok",failed:"ошибка",canceled:"отменена",expired:"истекла",running:"в работе",queued:"в очереди",delayed:"ждёт"};
-  document.getElementById("hist").innerHTML = `<h2 style="margin-top:0">История задач</h2>
-    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
-    s.hist.map(h=>{const st=stLbl[h.state]||h.state;
+  const HE = document.getElementById("hist"), keepScroll = HE.scrollTop;
+  const HBIG = (histBig && histBigData) ? histBigData : s.hist;
+  HE.classList.toggle("big", histBig);
+  HE.innerHTML = `<h2 style="margin-top:0;display:flex;justify-content:space-between;align-items:center">История задач\n    <button id="histBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">${histBig?"свернуть (12)":"показать 50"}</button></h2>\n    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
+    HBIG.map(h=>{const st=stLbl[h.state]||h.state;
       return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
       <b>#${h.id}</b><span class="h-name">${esc(h.kind)} ${esc(h.model||'')}</span>
       <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmm(h.t0)}</span><span class="h-t">${h.t_start?hhmm(h.t_start):'—'}</span>
       <span class="h-gpu">${h.gpu||'—'}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
       <span class="h-st">${st}</span></div>`;}).join("");
+  document.getElementById("histBtn").onclick = () => {
+    histBig = !histBig;
+    if (histBig && !histBigData) fetch("/history?limit=50").then(r=>r.json()).then(d=>{histBigData=d;});
+    else if (!histBig) histBigData = null;
+  };
+  HE.scrollTop = keepScroll;
 
   document.getElementById("slots").innerHTML =
     s.cards.map(g=>`<div class="gl"><span>${g.name} свободно</span><span>${((g.vram_total-g.vram_used)/1024).toFixed(1)} GiB</span></div>`).join("")+

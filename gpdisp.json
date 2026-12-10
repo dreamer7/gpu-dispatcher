@@ -1,0 +1,34 @@
+{
+  "_comment": "gpdisp единый конфиг. Приоритеты: меньше = тяжелее. Ключи необязательны — код держит дефолты, JSON их переопределяет. Правил оператор 10.12.2026.",
+  "endpoints": {
+    "compress_gate": "http://127.0.0.1:8101",
+    "llm_pool": "http://127.0.0.1:8080",
+    "tts_qwen": "http://127.0.0.1:8110",
+    "img_480": "http://127.0.0.1:8085",
+    "whisper_480": "http://127.0.0.1:8120"
+  },
+  "resident": {
+    "warm_model": "/opt/models-extra/MiniCPM5-15B-A2.5B.IQ4_XS.gguf",
+    "cpu_spare_record": "piper-ru",
+    "do_not_warm": ["Qwen3VL", "MiniCPM-V-4.7"],
+    "_comment": "Qwen3VL и MiniCPM-V на 6700 НЕ греть — подгружаются свапом только по факту vision-запроса (правило оператора 10.12)."
+  },
+  "gate": {
+    "vram_used_max_mib": 8200,
+    "max_wait_default_s": 90
+  },
+  "kinds": {
+    "compress":    {"prio": 10, "dur": 8,   "fb": 240,  "ex": "compress_gate"},
+    "vision":      {"prio": 20, "dur": 25,  "fb": 60,   "ex": "llm_pool"},
+    "episodes":    {"prio": 25, "dur": 18,  "fb": null, "ex": "llm_pool"},
+    "tts":         {"prio": 30, "dur": 25,  "fb": 30,   "ex": "tts_qwen"},
+    "stt":         {"prio": 30, "dur": 10,  "fb": null, "ex": "img_480"},
+    "img_quality": {"prio": 50, "dur": 170, "fb": null, "ex": "llm_pool"},
+    "img_fast":    {"prio": 50, "dur": 35,  "fb": null, "ex": "img_480"}
+  },
+  "kind_alias": {"episode": "episodes", "sd_fast": "img_fast", "sd_quality": "img_quality"},
+  "seed_dur": [["img_fast", "img_480", 15], ["img_fast", "llm_pool", 30], ["stt", "img_480", 8]],
+  "yield_penalty_6700_s": 25,
+  "gc": {"queued_max_age_s": 600, "running_max_age_s": 900},
+  "ui": {"history_rows": 12, "history_expanded": 50}
+}

@@ -27,12 +27,30 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DISP_PORT = 8090
 DISP_T0 = time.time()
-GATE = "http://127.0.0.1:8101"
-SWAP = "http://127.0.0.1:8080"
-QWENTTS = "http://127.0.0.1:8110"
-SD480 = "http://127.0.0.1:8085"
-ORNI = "/opt/models-extra/MiniCPM5-15B-A2.5B.IQ4_XS.gguf"  # штатный резидент (экстрактор), Ivan 09.12
-CPU_SPARE_MODEL = "piper-ru"          # своп на CPU-запись = выгрузка GPU-модели с 6700
+
+# ===== единый конфиг gpdisp.json (оператор 10.12: настройки не должны слетать) =====
+# Файл рядом со скриптом (или $GPDISP_CONFIG). Все ключи необязательны — дефолты в коде.
+def _load_cfg():
+    p = os.environ.get("GPDISP_CONFIG") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "gpdisp.json")
+    try:
+        return json.load(open(p))
+    except FileNotFoundError:
+        return {}
+    except Exception as e:  # битый JSON — живём на дефолтах, но громко
+        print(f"gpdisp: {p} не прочитан ({e}), работаю на дефолтах", flush=True)
+        return {}
+
+CFG = _load_cfg()
+_EP = CFG.get("endpoints", {})
+_RES = CFG.get("resident", {})
+GATE = _EP.get("compress_gate", "http://127.0.0.1:8101")
+SWAP = _EP.get("llm_pool", "http://127.0.0.1:8080")
+QWENTTS = _EP.get("tts_qwen", "http://127.0.0.1:8110")
+SD480 = _EP.get("img_480", "http://127.0.0.1:8085")
+WHISPER480 = _EP.get("whisper_480", "http://127.0.0.1:8120")
+ORNI = _RES.get("warm_model", "/opt/models-extra/MiniCPM5-15B-A2.5B.IQ4_XS.gguf")  # тёплый резидент (экстрактор)
+DO_NOT_WARM = tuple(_RES.get("do_not_warm", ["Qwen3VL", "MiniCPM-V-4.7"]))  # на карту не греть: только свап по факту vision
+CPU_SPARE_MODEL = _RES.get("cpu_spare_record", "piper-ru")  # своп на CPU-запись = выгрузка GPU-модели с 6700
 PAUSE_FILE_6700 = "/tmp/sd-pause-6700"  # файл-сигнал для pause-hook в sd-server (llama-swap env SD_PAUSE_FILE)
 VRAM6700 = "/sys/class/drm/card2/device/mem_info_vram_used"
 VRAM6700_TOTAL = "/sys/class/drm/card2/device/mem_info_vram_total"
@@ -268,31 +286,51 @@ def ensure_tts_room(need=2600 * 1024 * 1024):
     return False
 
 
-VRAM_GATE_FREE = 8200 * 1024 * 1024   # порог, при котором гейту ещё есть куда проснуться
+_K_CFG = CFG.get("kinds", {})
+def _kind(name, prio, dur, fb, ex):
+    d = dict(prio=prio, dur=dur, fb=fb, ex=ex)
+    ov = _K_CFG.get(name) or {}
+    for k in ("prio", "dur", "fb", "ex"):
+        if k in ov: d[k] = ov[k]
+    return d
+
+VRAM_GATE_FREE = int(CFG.get("gate", {}).get("vram_used_max_mib", 8200)) * 1024 * 1024
 KINDS = {  # вес-приоритет (меньше = тяжелее/важнее), полосы с зазорами: можно вставить 15 между 10 и 20,
-           # типовая длительность s, цена фоллбэка s (None=фоллбэка нет), исполнитель
-    "compress":     dict(prio=10, dur=8,   fb=240,  ex="compress_gate"),
-    "vision":       dict(prio=20, dur=25,  fb=60,   ex="llm_pool"),
-    "episodes":     dict(prio=25, dur=18,  fb=None, ex="llm_pool"),   # авто-mem0: 2-е место после realtime-пары
-    "tts":          dict(prio=30, dur=25,  fb=30,   ex="tts_qwen"),
-    "img_quality":  dict(prio=50, dur=170, fb=None, ex="llm_pool"),
-    "img_fast":     dict(prio=50, dur=35,  fb=None, ex="img_480"),
+           # типовая длительность s, цена фоллбэка s (None=фоллбэка нет), исполнитель. Перекрыто gpdisp.json
+    "compress":     _kind("compress", 10, 8,   240,  "compress_gate"),
+    "vision":       _kind("vision", 20, 25,  60,   "llm_pool"),
+    "episodes":     _kind("episodes", 25, 18,  None, "llm_pool"),   # авто-mem0: 2-е место после realtime-пары
+    "tts":          _kind("tts", 30, 25,  30,   "tts_qwen"),
+    "stt":          _kind("stt", 30, 10,  None, "img_480"),     # whisper-v3-turbo резидентом на 480 (оператор 09.12: prio 30)
+    "img_quality":  _kind("img_quality", 50, 170, None, "llm_pool"),
+    "img_fast":     _kind("img_fast", 50, 35,  None, "img_480"),
 }
 # стартовые оценки скорости по паре (kind, исполнитель); дальше — EMA по замерам
 SEED_DUR = {("img_fast", "img_480"): 15, ("img_fast", "llm_pool"): 30}
+for _sd in CFG.get("seed_dur", []):
+    try: SEED_DUR[(_sd[0], _sd[1])] = float(_sd[2])
+    except Exception: pass
 # штраф за то, что на 6700 картинка обязана пропускать вперёд тяжёлые задачи (веса <50)
-YIELD_PENALTY_6700 = 25
+YIELD_PENALTY_6700 = int(CFG.get("yield_penalty_6700_s", 25))
 # старые имена классов — алиасы, чтобы не ломать уже написанные вызовы
-KIND_ALIAS = {"episode": "episodes", "sd_fast": "img_fast", "sd_quality": "img_quality"}
+KIND_ALIAS = {**{"episode": "episodes", "sd_fast": "img_fast", "sd_quality": "img_quality"},
+              **CFG.get("kind_alias", {})}
 # исполнитель -> пул VRAM (конфликтные исполнители делят одну карту)
-EXEC_POOL = {"compress_gate": "gpu6700", "llm_pool": "gpu6700", "tts_qwen": "gpu6700", "img_480": "gpu480"}
-EXEC_ALIAS = {"gate": "compress_gate", "swap": "llm_pool", "qwentts": "tts_qwen", "sd480": "img_480"}
-ENDPOINT_BY_EXEC = {"compress_gate": "http://127.0.0.1:8101", "llm_pool": "http://127.0.0.1:8080",
-                    "tts_qwen": "http://127.0.0.1:8110", "img_480": "http://127.0.0.1:8085"}
+EXEC_POOL = {"compress_gate": "gpu6700", "llm_pool": "gpu6700", "tts_qwen": "gpu6700", "img_480": "gpu480",
+             "whisper_480": "gpu480"}
+EXEC_ALIAS = {"gate": "compress_gate", "swap": "llm_pool", "qwentts": "tts_qwen", "sd480": "img_480",
+              "whisper480": "whisper_480"}
+ENDPOINT_BY_EXEC = {"compress_gate": GATE, "llm_pool": SWAP,
+                    "tts_qwen": QWENTTS, "img_480": SD480, "whisper_480": WHISPER480}
 # «запасной аэродром»: CPU-only запись llama-swap. Её запуск ВЫГРУЖАЕТ GPU-модель с 6700
 # (у llama-swap нет API выгрузки) — освобождаем VRAM под гейт. TTS Piper (русские голоса).
-CPU_EVICT_MODEL = "piper-ru"
+CPU_EVICT_MODEL = CPU_SPARE_MODEL
 DB = os.path.expanduser("~/gpu-dispatcher/gpdisp.db")
+_GC = CFG.get("gc", {})
+GC_QUEUED_S = int(_GC.get("queued_max_age_s", 600))
+GC_RUNNING_S = int(_GC.get("running_max_age_s", 900))
+UI_HIST_ROWS = int(CFG.get("ui", {}).get("history_rows", 12))
+UI_HIST_BIG = int(CFG.get("ui", {}).get("history_expanded", 50))
 # исполнители, делящие один VRAM с гейтом:
 SHARES_VRAM_WITH_GATE = ("swap", "qwentts")
 
@@ -391,7 +429,7 @@ def gc_running():
     """зависшие running-билеты (клиент сдох не сделав done) — гноим через 15 мин после est_end."""
     now = time.time()
     for j in STATE["jobs"].values():
-        if j["state"] == "running" and now - j.get("est_end", j["t0"]) > 900:
+        if j["state"] == "running" and now - j.get("est_end", j["t0"]) > GC_RUNNING_S:
             j["state"] = "expired"; _journal(str([k for k, v in STATE["jobs"].items() if v is j][0]), j)
             ev(f"running job {j['kind']} просрочен и снят с учёта")
 
@@ -400,7 +438,7 @@ def remaining(ex):
     now = time.time(); tot = 0.0
     for j in list(STATE["jobs"].values()):
         if j["ex"] != ex: continue
-        if j["state"] == "queued" and now - j["t0"] > 600:  # билет без start >10 мин — клиент ушёл
+        if j["state"] == "queued" and now - j["t0"] > GC_QUEUED_S:  # билет без start дольше GC_QUEUED_S — клиент ушёл
             j["state"] = "expired"; ev(f"job {j.get('kind')} #{[k for k,v in STATE['jobs'].items() if v is j][0]} expired (no start)")
             continue
         if j["state"] == "running": tot += max(0.0, j["est_end"] - now)
@@ -715,7 +753,7 @@ def ui_status():
     n_run = sum(1 for j in STATE["jobs"].values() if j["state"] == "running")
     n_q = sum(1 for j in STATE["jobs"].values() if j["state"] in ("queued", "delayed"))
     return dict(ts=now, uptime=int(now - DISP_T0), cards=cards, pool=pool, tasks=tasks,
-                events=STATE["events"][-14:], hist=history_list(9),
+                events=STATE["events"][-14:], hist=history_list(UI_HIST_ROWS),
                 stats=dict(queue=n_q, running=n_run, swap_paused=bool(STATE.get("swap_paused")),
                            gpu_ok=2 if (_num(VRAM6700) > 0 and _num(VRAM480) > 0) else 1))
 
