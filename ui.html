@@ -123,9 +123,12 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   </div>
 </section>
 <section class="grow grow-mid">
-<div class="panel"><h2>Хватит ли VRAM под модели</h2>
+<div class="panel"><h2 style="display:flex;justify-content:space-between;align-items:center">Хватит ли VRAM под модели
+  <button id="vramBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">показать</button></h2>
+  <div id="vramWrap" style="display:none">
   <div class="gl" style="margin:-4px 0 6px">свободно на карте vs нужно модели</div>
   <div id="slots"></div>
+  </div>
   <h2 style="margin-top:12px">Пороговая логика</h2>
     <div class="gl"><span>разрыв порогов = буфер</span><span>eta = остаток + тип</span></div>
     <div class="gl"><span>img_fast: penalty ×1.5</span><span>compress: penalty 10000</span></div>
@@ -270,6 +273,12 @@ async function tick(){
     s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
 }
 tick(); setInterval(tick, 2000);
+let vramShow = false;  // блок «хватит ли VRAM» свёрнут, пока не ткни кнопку (оператор 10.12)
+document.getElementById("vramBtn").onclick = e => {
+  vramShow = !vramShow;
+  document.getElementById("vramWrap").style.display = vramShow ? "" : "none";
+  e.target.textContent = vramShow ? "свернуть" : "показать";
+};
 </script>
 </body>
 </html>
