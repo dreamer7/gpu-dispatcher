@@ -263,6 +263,8 @@ def restore_kv_model():
 def ensure_tts_room(need=2600 * 1024 * 1024):
     """TTS-пробуждение на 8110 требует ~2.2-2.6 GiB. Если пул swap держит тяжёлую модель и
     места нет — перезапускаем llama-swap (выгружает всё), но только пока нет running llm_pool."""
+    if tts_gpu_state() == 1:
+        return True  # qwen-tts уже резидентом на GPU (веса загружены) — место не нужно (оператор 10.12: tts врал ожиданием при gpu_load=true)
     try:
         free = _num(VRAM6700_TOTAL) - _num(VRAM6700)
     except Exception:
