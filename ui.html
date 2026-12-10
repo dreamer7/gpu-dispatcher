@@ -159,6 +159,8 @@ const POOL_MODELS = {
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmt = s => s >= 60 ? Math.floor(s/60)+"м" + (s%60? " "+(s%60)+"с":"") : s+"с";
 const hhmm = t => { const d = new Date(t*1000); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); };
+const hhmmD = t => { const d = new Date(t*1000), n = new Date(), p = x => String(x).padStart(2,"0");
+  return (d.getDate()===n.getDate() && d.getMonth()===n.getMonth()) ? hhmm(t) : p(d.getDate())+"."+p(d.getMonth()+1)+" "+hhmm(t); };
 let histBig=false, histBigData=null;  // история: 12 по умолчанию, кнопкой — последние 50 со скроллом
 
 function gpu(g, gi){
@@ -241,7 +243,7 @@ async function tick(){
     HBIG.map(h=>{const st=stLbl[h.state]||h.state;
       return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
       <b>#${h.id}</b><span class="h-name">${esc(h.kind)} ${esc(h.model||'')}</span>
-      <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmm(h.t0)}</span><span class="h-t">${h.t_start?hhmm(h.t_start):'—'}</span>
+      <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmmD(h.t0)}</span><span class="h-t">${h.t_start?hhmmD(h.t_start):'—'}</span>
       <span class="h-gpu">${h.gpu||'—'}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
       <span class="h-st">${st}</span></div>`;}).join("");
   document.getElementById("histBtn").onclick = () => {

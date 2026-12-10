@@ -260,8 +260,11 @@ def ensure_tts_room(need=2600 * 1024 * 1024):
     if free >= need:
         return True
     jobs = STATE.get("jobs", {})
-    if any(j.get("state") == "running" and j.get("exec") == "llm_pool" for j in jobs.values()):
+    if any(j.get("state") == "running" and j.get("ex") == "llm_pool" for j in jobs.values()):  # ex, не exec! (баг-фикс 10.12)
         ev("tts: VRAM плотна, но llm_pool занята — не выгружаю")
+        return False
+    if sd_busy():
+        ev("tts: на 6700 идёт диффузия — swap не трогаем (убьёт кадр), TTS пойдёт в резерв")
         return False
     last = STATE.get("llm_last")
     if last and kv_save(last):
@@ -363,10 +366,11 @@ def _db():
 def _journal(jid, j, err=None):
     try:
         con = _db()
-        con.execute("INSERT OR REPLACE INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT OR REPLACE INTO jobs(id,kind,ex,prio,state,client,t0,dur,err,t_start) VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (jid, j["kind"], j["ex"], KINDS[j["kind"]]["prio"], j["state"], j.get("client",""), j["t0"], j["dur"], err, j.get("t_start")))
         con.commit(); con.close()
-    except Exception: pass
+    except Exception as e:
+        ev(f"_journal FAIL #{jid}: {e}")  # раньше глоталось молча — история и встала (10.12)
 
 def _load_journal():
     try:
@@ -376,6 +380,13 @@ def _load_journal():
             if time.time() - t0 > 3600: continue
             STATE["jobs"][jid] = dict(kind=kind, ex=ex, dur=dur, state=state, client=client, t0=t0, est_end=time.time()+dur)
             STATE["seq"] = max(STATE["seq"], int(jid))
+        # seq = max по ВСЕЙ таблице (не только незавершённые): иначе id после
+        # рестарта коллидируются с историей и затирают её (10.12)
+        try:
+            mx = con.execute("SELECT MAX(CAST(id AS INTEGER)) FROM jobs").fetchone()[0]
+            STATE["seq"] = max(STATE["seq"], int(mx or 0))
+        except Exception:
+            pass
         con.close()
     except Exception: pass
 
@@ -431,6 +442,7 @@ def gc_running():
     for j in STATE["jobs"].values():
         if j["state"] == "running" and now - j.get("est_end", j["t0"]) > GC_RUNNING_S:
             j["state"] = "expired"; _journal(str([k for k, v in STATE["jobs"].items() if v is j][0]), j)
+            preempt_release(str([k for k, v in STATE["jobs"].items() if v is j][0]))
             ev(f"running job {j['kind']} просрочен и снят с учёта")
 
 def remaining(ex):
@@ -491,6 +503,7 @@ def mark(jid, state, est_ms=None):
     now = time.time()
     if state == "running":
         j["state"] = "running"; j["est_end"] = now + j["dur"]; j["t_start"] = now
+        preempt_touch(jid, j)
     elif state == "done":
         if est_ms:  # EMA-калибровка типовой длительности
             real = float(est_ms) / 1000.0
@@ -498,6 +511,7 @@ def mark(jid, state, est_ms=None):
             prev = STATE["ema"].get(key)
             STATE["ema"][key] = real if prev is None else prev * 0.7 + real * 0.3
         j["state"] = "done"
+        preempt_release(jid)
     _journal(jid, j)
     return True
 
@@ -542,6 +556,40 @@ def sd_busy():
         return False
     except Exception:
         return gpu_busy_6700() and "sd-server" in probe()["resident"] and not swap_child_url()
+
+# --- pause-bridge (10.12, оператор): картинка встаёт на паузу по шагу перед ЛЮБЫМ
+# классом тяжелее её (prio < 50), если тот влезает в headroom от --max-vram -2
+# (гейт 1.5 ГБ, TTS ~2.2 ГБ). Для llm_pool-вытеснителей (episodes/vision) пауза
+# ВРЕДИТ: swap сериализует модели, пока sd висит на паузе мини не встанет (ни VRAM,
+# ни swap_mode) — они честно ждут кадр в очереди. Хук sd.cpp: SD_PAUSE_FILE, шаг-граница,
+# авто-резюм потолок 300 с, лог /tmp/sd-pause-events.log.
+HEADROOM_PREEMPTORS = ("compress_gate", "tts_qwen")
+PAUSE_HOLDERS = set()
+
+def preempt_touch(jid, j):
+    try:
+        if j["kind"].startswith("img") or j["ex"] not in HEADROOM_PREEMPTORS:
+            return
+        if j.get("prio", KINDS[j["kind"]]["prio"]) >= KINDS["img_fast"]["prio"]:
+            return
+        if not sd_busy():
+            return
+        open(PAUSE_FILE_6700, "w").write(str(int(time.time())))
+        PAUSE_HOLDERS.add(jid)
+        ev(f"img 6700 на паузе ради {j['kind']} #{jid}")
+    except Exception as e:
+        ev(f"preempt_touch fail: {e}")
+
+def preempt_release(jid):
+    if jid not in PAUSE_HOLDERS:
+        return
+    PAUSE_HOLDERS.discard(jid)
+    if not PAUSE_HOLDERS and os.path.exists(PAUSE_FILE_6700):
+        try:
+            os.remove(PAUSE_FILE_6700)
+            ev("диффузия 6700 возобновлена (держателей паузы нет)")
+        except Exception as e:
+            ev(f"preempt_release fail: {e}")
 
 def ensure_gate_ready(max_wait=90):
     """P1: освободить VRAM 6700 и разбудить гейт.
@@ -846,7 +894,7 @@ class H(BaseHTTPRequestHandler):
         elif p.startswith("/job/") and p.rsplit("/", 1)[-1] == "cancel":
             jid = p.split("/")[2]; j = STATE["jobs"].get(jid)
             if j and j["state"] in ("queued", "delayed", "running"):
-                j["state"] = "canceled"; _journal(jid, j); ev(f"job {j['kind']} #{jid} canceled")
+                j["state"] = "canceled"; _journal(jid, j); preempt_release(jid); ev(f"job {j['kind']} #{jid} canceled")
                 self._send(200, {"ok": True})
             else: self._send(404, {"error": "no such cancellable job"})
         elif p.startswith("/job/") and p.rsplit("/", 1)[-1] == "reprio":
