@@ -118,8 +118,11 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div class="panel gpu-card" id="g0"></div>
   <div class="panel gpu-card" id="g1"></div>
   <div class="panel">
-  <h2>Пул моделей · <span style="text-transform:none">состояния сейчас</span></h2>
+  <h2 style="display:flex;justify-content:space-between;align-items:center">Пул моделей · <span style="text-transform:none">состояния сейчас</span>
+  <button id="poolBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">скрыть</button></h2>
+  <div id="poolWrap">
   <div id="pool"></div>
+  </div>
   </div>
 </section>
 <section class="grow grow-mid">
@@ -218,11 +221,12 @@ async function tick(){
       ld.innerHTML = on.length ? on.join("<span style=color:#374151>·</span>") : "— пусто —";
     }
   });
-  document.getElementById("pool").innerHTML =
-    s.pool.map(p=>poolRow(p)).join("") +
-    Object.entries(POOL_MODELS).flatMap(([pl,ms])=>
+  const plist = [...s.pool,
+    ...Object.entries(POOL_MODELS).flatMap(([pl,ms])=>
       ms.filter(m=>!s.pool.some(p=>(p.nm||"").toLowerCase().includes((m.nm||"").toLowerCase().split("-")[0])))
-        .map(m=>poolRow({...m, st:"idle", pool:pl})));
+        .map(m=>({...m, st:"idle", pool:pl})))];
+  plist.sort((a,b)=>(a.st==="idle"?1:0)-(b.st==="idle"?1:0));  // офлайн — в конец (sort стабильный, оператор 10.12)
+  document.getElementById("pool").innerHTML = plist.map(p=>poolRow(p)).join("");
 
   const now = s.ts;
   document.getElementById("tasks").innerHTML = s.tasks.map(t=>{
@@ -278,6 +282,12 @@ document.getElementById("vramBtn").onclick = e => {
   vramShow = !vramShow;
   document.getElementById("vramWrap").style.display = vramShow ? "" : "none";
   e.target.textContent = vramShow ? "свернуть" : "показать";
+};
+let poolShow = true;   // блок «пул моделей» по умолчанию показан, кнопка скрыть/показать (оператор 10.12)
+document.getElementById("poolBtn").onclick = e => {
+  poolShow = !poolShow;
+  document.getElementById("poolWrap").style.display = poolShow ? "" : "none";
+  e.target.textContent = poolShow ? "скрыть" : "показать";
 };
 </script>
 </body>
