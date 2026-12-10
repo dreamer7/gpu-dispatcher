@@ -181,7 +181,7 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div class="prio-legend">
     <span><i style="background:#a5f3fc"></i><b>10</b> compress</span>
     <span><i style="background:#67e8f9"></i><b>20</b> vision</span>
-    <span><i style="background:#22d3ee"></i><b>25</b> mem0_ext</span>
+    <span><i style="background:#22d3ee"></i><b>25</b> mem0</span>
     <span><i style="background:#7dd3fc"></i><b>30</b> tts · stt</span>
     <span><i style="background:#93c5fd"></i><b>50</b> image</span>
   </div>
@@ -211,6 +211,9 @@ const hhmmD = t => { const d = new Date(t*1000), n = new Date(), p = x => String
   return (d.getDate()===n.getDate() && d.getMonth()===n.getMonth()) ? hhmm(t) : p(d.getDate())+"."+p(d.getMonth()+1)+" "+hhmm(t); };
 let histBig=false, histBigData=null;  // история: 12 по умолчанию, кнопкой «показать 50» со скроллом
 let ACT=null;                          // текущая задача 6700 (для подписи у активной модели в пуле)
+const KSH = {compress:"comp", vision:"vision", episodes:"mem0", mem0:"mem0", extract:"mem0",
+             tts:"tts", stt:"stt", img_fast:"img", img_quality:"img"};
+const kl = k => KSH[k] || k;
 
 function gpu(g, gi){
   const vram = g.vram_used / g.vram_total;  // MiB/MiB
@@ -284,7 +287,7 @@ async function tick(){
     const frac = t.state==="running" ? Math.max(0, Math.min(1, 1 - t.eta/(1+ (t.est_dur||t.eta)))) : 0;
     return `<div class="task"><span class="t-idx ${t.state==='running'?'run':''}">#${t.id}</span>
       <div class="t-track ${t.state}"><div style="width:${t.state==='running'?Math.max(6, (1-t.eta/(1+t.eta))*100):0}%"></div></div>
-      <span class="t-meta">#${t.id} ${t.kind} ${t.model} · ${t.prio} · ${t.state==='running' ? "running, "+fmt(t.eta):t.state+" ~"+fmt(t.eta)}</span></div>`;
+      <span class="t-meta">#${t.id} ${kl(t.kind)} ${t.model} · ${t.prio} · ${t.state==='running' ? "running, "+fmt(t.eta):t.state+" ~"+fmt(t.eta)}</span></div>`;
   }).join("") || `<div class="t-meta">нет задач (${s.stats.queue} в очереди, ${s.stats.running} работают)</div>`;
 
   const parts = [];
@@ -300,7 +303,7 @@ async function tick(){
   HE.innerHTML = `<h2 style="margin-top:0;display:flex;justify-content:space-between;align-items:center">История задач\n    <button id="histBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">${histBig?"свернуть (12)":"показать 50"}</button></h2>\n    <div class="hist-row" style="opacity:.45"><b>#</b><span class="h-name">задача</span><span class="h-model">модель</span><span class="h-t">очередь</span><span class="h-t">старт</span><span class="h-gpu">GPU</span><span class="h-dur">время</span><span class="h-st">статус</span></div>` +
     HBIG.map(h=>{const st=stLbl[h.state]||h.state;
       return `<div class="hist-row ${h.state==='done'?'ok':(h.state==='running'?'':'fail')}">
-      <b>#${h.id}</b><span class="h-name">${esc(h.kind)}</span><span class="h-model" title="модель, на которой выполнялась">${esc(h.model||"")}</span>
+      <b>#${h.id}</b><span class="h-name">${esc(kl(h.kind))}</span><span class="h-model" title="модель, на которой выполнялась">${esc(h.model||"")}</span>
       <span class="h-t" title="${h.t_start?('ожидание '+Math.round(h.t_start-h.t0)+' с'):'так и не началась'}">${hhmmD(h.t0)}</span><span class="h-t">${h.t_start?hhmmD(h.t_start):'—'}</span>
       <span class="h-gpu">${h.gpu||'—'}</span>${h.dur_s?`<span class="h-dur">${fmt(h.dur_s)}</span>`:'<span class="h-dur">–</span>'}
       <span class="h-st">${st}</span></div>`;}).join("");
@@ -328,8 +331,6 @@ async function tick(){
   // план справа (цвет=приоритет); пунктир = граница смены модели (свап) между сегментами
   const prColor = p => p < 20 ? "#ef4444" : (p < 40 ? "#f59e0b" : "#3b82f6");
   const WIN = 120, pctf = s => ((s + WIN) / (2 * WIN) * 100);
-  const KSH = {compress:"comp", vision:"vision", episodes:"mem0", extract:"mem0", tts:"tts", stt:"stt", img_fast:"img", img_quality:"img"};
-  const kl = k => KSH[k] || k;
   const pabar = (rel, dur, cls, title, txt, bg) => {
     const l = pctf(rel), r = pctf(rel + dur);
     if (r - l < 0.8 || l > 100 || r < 0) return "";

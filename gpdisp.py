@@ -312,7 +312,7 @@ KINDS = {  # вес-приоритет (меньше = тяжелее/важне
            # типовая длительность s, цена фоллбэка s (None=фоллбэка нет), исполнитель. Перекрыто gpdisp.json
     "compress":     _kind("compress", 10, 8,   240,  "compress_gate"),
     "vision":       _kind("vision", 20, 25,  60,   "llm_pool"),
-    "episodes":     _kind("episodes", 25, 18,  None, "llm_pool"),   # авто-mem0: 2-е место после realtime-пары
+    "mem0":         _kind("mem0", 25, 18,  None, "llm_pool"),   # mem0-auto + авто-эпизоды: единый класс (оператор 10.12), 2-е место после realtime-пары
     "tts":          _kind("tts", 30, 25,  30,   "tts_qwen"),
     "stt":          _kind("stt", 30, 10,  None, "img_480"),     # whisper-v3-turbo резидентом на 480 (оператор 09.12: prio 30)
     "img_quality":  _kind("img_quality", 50, 170, None, "llm_pool"),
@@ -326,7 +326,8 @@ for _sd in CFG.get("seed_dur", []):
 # штраф за то, что на 6700 картинка обязана пропускать вперёд тяжёлые задачи (веса <50)
 YIELD_PENALTY_6700 = int(CFG.get("yield_penalty_6700_s", 25))
 # старые имена классов — алиасы, чтобы не ломать уже написанные вызовы
-KIND_ALIAS = {**{"episode": "episodes", "sd_fast": "img_fast", "sd_quality": "img_quality"},
+KIND_ALIAS = {**{"episode": "mem0", "episodes": "mem0", "extract": "mem0", "mem0_auto": "mem0",
+                 "sd_fast": "img_fast", "sd_quality": "img_quality"},
               **CFG.get("kind_alias", {})}
 # исполнитель -> пул VRAM (конфликтные исполнители делят одну карту)
 EXEC_POOL = {"compress_gate": "gpu6700", "llm_pool": "gpu6700", "tts_qwen": "gpu6700", "img_480": "gpu480",
@@ -1079,10 +1080,10 @@ class H(BaseHTTPRequestHandler):
             try: model = json.loads(raw).get("model")
             except Exception: pass
             if model: STATE["jobs"][jid]["model"] = os.path.basename(str(model))
-            # mem0-экстракторы (MiniCPM5/gemma/Ornith через прокси) — это НЕ vision: переклейка
-            # kind в episodes, чтобы в истории и плане шли своим классом (оператор 10.12)
+            # mem0-экстракторы (MiniCPM5/gemma/Ornith через прокси) — это НЕ vision: единый класс
+            # kind=mem0 для истории и плана (оператор 10.12: не различить cron-эпизоды и плагин — пишем mem0)
             if kind == "vision" and not bkind and any(s in str(model) for s in ("MiniCPM5", "gemma-4", "Ornith")):
-                kind = "episodes"; STATE["jobs"][jid]["kind"] = kind
+                kind = "mem0"; STATE["jobs"][jid]["kind"] = kind
             if ex == "llm_pool":
                 if STATE.get("swap_paused"):
                     swap_resume(); STATE["swap_paused"] = False
