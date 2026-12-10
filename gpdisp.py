@@ -182,7 +182,7 @@ def history_list(n=100):
         con = _db()
         for r in con.execute("SELECT id,kind,ex,prio,state,client,t0,dur,err,t_start,model FROM jobs WHERE client <> 'demo' ORDER BY t0 DESC LIMIT ?", (n,)):
             out.append(dict(id=r[0], kind=r[1], exec=r[2], prio=r[3], state=r[4], client=r[5],
-                            gpu=(None if r[9] is None else ("480" if r[2] == "img_480" else "6700")),
+                            gpu=(None if r[9] is None else ("480" if EXEC_POOL.get(r[2]) == "gpu480" else "6700")),
                             t0=r[6], t_start=r[9],                            dur_s=(round(r[7], 2) if r[7] else None),
                             elapsed=(round(time.time() - r[6], 2) if r[4] == "running" and r[6] else None),
                             model=_short_model(r[10] or ""),
