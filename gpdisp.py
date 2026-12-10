@@ -1066,7 +1066,8 @@ class H(BaseHTTPRequestHandler):
             for kv in qs.split("&"):
                 if kv.startswith("kind="): bkind = kv[5:]
             kind = KIND_ALIAS.get(bkind or "", None) or {"img_480": "img_fast", "compress_gate": "compress",
-                                                        "tts_qwen": "tts", "llm_pool": "vision"}[ex]
+                                                        "tts_qwen": "tts", "llm_pool": "vision",
+                                                        "whisper_480": "stt"}[ex]
             n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
             if not admit(ex, KINDS[kind]["prio"]):
                 return self._send(429, {"error": "pool busy with heavier jobs", "pool": EXEC_POOL[ex]})
@@ -1074,7 +1075,11 @@ class H(BaseHTTPRequestHandler):
                 free_vram_for()
             if ex == "tts_qwen" and not ensure_tts_room():
                 return self._send(503, {"error": "tts room unavailable"})
-            jid, _ = new_job(kind, ex, client="proxy"); mark(jid, "running")
+            acqj = STATE.get("acq_job")
+            if ex == "compress_gate" and isinstance(acqj, str) and STATE["jobs"].get(acqj, {}).get("state") == "running":
+                jid = acqj  # не плодим двойной билет: компрессия уже учтена acquire-хуком
+            else:
+                jid, _ = new_job(kind, ex, client="proxy"); mark(jid, "running")
             t0 = time.time()
             model = None
             try: model = json.loads(raw).get("model")
