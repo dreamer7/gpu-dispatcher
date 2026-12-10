@@ -129,9 +129,15 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 .pab.past{opacity:.55;color:#e5e7eb}
 .pab.past.ok{background:#10b981}.pab.past.bad{background:#ef4444}.pab.past.dim{background:#4b5563}
 .pab.fut{opacity:.78}.pab.run{outline:1px solid #e5e7eb;outline-offset:-1px;z-index:2}
+.pmark{position:absolute;top:-2px;bottom:-2px;border-left:1px dashed #9ca3af;width:0;z-index:3}
+.pmark-sw{background:transparent;border-left:2px dashed #9ca3af;width:0;height:9px}
 .plan-tick{position:absolute;top:0;bottom:0;width:2px;background:#e5e7eb}
 .plan-tick.mid{left:50%}
 .plan-axis{display:flex;justify-content:space-between;font-size:9px;color:#4b5563;margin:0 40px 2px 98px}
+.plan-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:9px;color:var(--dim);margin:0 0 4px 98px}
+.plan-legend .lg{display:inline-flex;align-items:center;gap:3px}
+.plan-legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
+.plan-legend .runsw{background:#3b82f6;outline:1px solid #e5e7eb;outline-offset:-1px}
 .plan-t0{font-size:9px;color:var(--dim);width:34px}
 .model.run{background:linear-gradient(90deg,rgba(59,130,246,.16),transparent 55%)}
 </style>
@@ -144,6 +150,12 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
 <section class="grow grow-top">
   <div class="panel gpu-card" id="g0"></div>
   <div class="panel gpu-card" id="g1"></div>
+</section>
+<section class="grow grow-mid">
+<div class="panel">
+  <h2>План выполнения · <span style="text-transform:none;font-weight:normal;font-size:10px;color:var(--dim)">шкала −2…+2 мин; слева последние 2 минуты, справа план; штрих = свап модели</span></h2>
+  <div id="plan"></div>
+</div>
   <div class="panel">
   <h2 style="display:flex;justify-content:space-between;align-items:center">Пул моделей · <span style="text-transform:none">состояния сейчас</span>
   <button id="poolBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">скрыть</button></h2>
@@ -151,12 +163,6 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div id="pool"></div>
   </div>
   </div>
-</section>
-<section class="grow grow-mid">
-<div class="panel">
-  <h2>План выполнения · <span style="text-transform:none;font-weight:normal;font-size:10px;color:var(--dim)">цепочки от текущего момента; цвет = приоритет, ширина = время</span></h2>
-  <div id="plan"></div>
-</div>
 <div class="panel"><h2 style="display:flex;justify-content:space-between;align-items:center">Хватит ли VRAM под модели
   <button id="vramBtn" style="font:inherit;font-size:10.5px;color:var(--dim);background:#111827;border:1px solid #1f2937;border-radius:4px;padding:2px 8px;cursor:pointer">показать</button></h2>
   <div id="vramWrap" style="display:none">
@@ -176,7 +182,7 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
     <span><i style="background:#a5f3fc"></i><b>10</b> compress</span>
     <span><i style="background:#67e8f9"></i><b>20</b> vision</span>
     <span><i style="background:#22d3ee"></i><b>25</b> mem0_ext</span>
-    <span><i style="background:#7dd3fc"></i><b>30</b> tts</span>
+    <span><i style="background:#7dd3fc"></i><b>30</b> tts · stt</span>
     <span><i style="background:#93c5fd"></i><b>50</b> image</span>
   </div>
   <div class="eta-box" id="eta">–</div>
@@ -213,7 +219,7 @@ function gpu(g, gi){
   const loadCol = busy > 85 ? "var(--red)" : (busy > 50 ? "var(--warm)" : "var(--green)");
   return `<div class="gpu-head"><b>GPU ${gi} · ${esc(g.name)}</b><span class="model-now">${cur ? esc(cur.kind + (cur.model ? " · " + cur.model : "")) : "нет задач"}</span>
     </div>
-  <div class="gl" style="margin:-2px 0 2px"><span>Загрузка ядра ${g.state==='paused'?"<b style=color:var(--warm)>(пауза)</b>":""}</span><span>${busy}%${!cur && busy>85 ? ' <span style="color:var(--dim);font-size:9px">HIP-резидент, задач нет</span>' : ""}</span></div>
+  <div class="gl" style="margin:-2px 0 2px"><span>Загрузка ядра ${g.state==='paused'?"<b style=color:var(--warm)>(пауза)</b>":""}</span><span title="в задаче — счётчик драйвера, в простое — по мощности (счётчик amdgpu залипает)">${busy}%</span></div>
   <div class="bigbar"><div style="width:${Math.max(2, busy)}%;background:${loadCol}"></div></div>
   <div class="mgrid">
     <div class="mcell"><span>Темп. ядра</span><b>${g.temp_c != null ? g.temp_c + "°C" : "—"}</b></div>
@@ -318,33 +324,48 @@ async function tick(){
       return `<div class="model idle"><span class="bar-l"></span><div class="m-wrap"><div class="nm">${esc(m.nm)} <span style="color:#6b7280">${m.need_mb||"?"} МБ</span></div><div class="vcols">${lines}</div></div></div>`;
     }).join("");
 
-  // план выполнения: шкала −120…+120 с от «сейчас» (осевая тиксина по центру);
-  // слева — что завершилось за последние 2 мин (✓ ok, ✗ fail), справа — план;
-  // цвет будущих = приоритет, обведённый ▶ = идёт сейчас
+  // план: ОДНА шкала на карту (−120…+120 с), минувшее слева (✓/✗), бегущее ▶ по центру,
+  // план справа (цвет=приоритет); пунктир = граница смены модели (свап) между сегментами
   const prColor = p => p < 20 ? "#ef4444" : (p < 40 ? "#f59e0b" : "#3b82f6");
   const WIN = 120, pctf = s => ((s + WIN) / (2 * WIN) * 100);
+  const KSH = {compress:"comp", vision:"vision", episodes:"mem0", extract:"mem0", tts:"tts", stt:"stt", img_fast:"img", img_quality:"img"};
+  const kl = k => KSH[k] || k;
   const pabar = (rel, dur, cls, title, txt, bg) => {
     const l = pctf(rel), r = pctf(rel + dur);
     if (r - l < 0.8 || l > 100 || r < 0) return "";
     return `<div class="pab ${cls}" style="left:${Math.max(0,l).toFixed(2)}%;width:${Math.min(100,r-l).toFixed(2)}%${bg?";background:"+bg:""}" title="${esc(title)}">${txt}</div>`;
   };
   document.getElementById("plan").innerHTML =
-    `<div class="plan-axis"><span>−2м</span><span>−1м</span><span>сейчас</span><span>+1м</span><span>+2м</span></div>` +
+    `<div class="plan-axis"><span>−2м</span><span>−1м</span><span>сейчас</span><span>+1м</span><span>+2м</span></div>
+     <div class="plan-legend"><span class="lg"><i class="runsw"></i>идёт сейчас</span>
+       <span class="lg"><i style="background:#10b981"></i>✓ выполнено</span>
+       <span class="lg"><i style="background:#ef4444"></i>✗ фейл</span>
+       <span class="lg"><i style="background:#4b5563"></i>· отменено</span>
+       <span class="lg"><i class="pmark-sw"></i>свап модели</span>
+       <span class="lg">план: <i style="background:#ef4444"></i>≤19</span>
+       <span class="lg"><i style="background:#f59e0b"></i>20–39</span>
+       <span class="lg"><i style="background:#3b82f6"></i>≥40 приоритет</span></div>` +
     s.cards.map(c=>{
-      const pl = c.plan || [];
-      if (!pl.length) return `<div class="plan-ch"><span class="plan-lab">${c.name}</span><span style="font-size:10px;color:var(--dim)">задач не было и нет</span></div>`;
-      return pl.map(ch=>{
-        const past = (ch.past || []).map(b=>{
+      const P = c.plan || {items:[], past:[]};
+      const past = P.past || [], items = P.items || [];
+      const bars =
+        past.map(b=>{
           const cls = b.state === "done" ? "past ok" : (b.state === "failed" ? "past bad" : "past dim");
           const ic = b.state === "done" ? "✓" : (b.state === "failed" ? "✗" : "·");
-          return pabar(b.rel, b.dur, cls, `${b.kind}${b.model ? " · " + b.model : ""} — ${b.state === "done" ? "выполнено" : b.state} — ${b.dur} с`, b.dur > 10 ? ic + " " + b.kind : ic);
+          return pabar(b.rel, b.dur, cls, `#${b.id||""} ${kl(b.kind)}${b.model ? " на " + b.model : ""} — ${b.state === "done" ? "выполнено" : b.state} — ${b.dur} с`, b.dur > 12 ? ic + " " + kl(b.kind) : ic);
+        }).join("") +
+        items.map(b=>{
+          if (b.running) return pabar(b.rel, b.dur, "run", `#${b.id} ${kl(b.kind)} на ${b.model} — идёт ${(-b.rel).toFixed(1)} с, осталось ~${(b.dur + b.rel).toFixed(1)} с`, "▶ " + kl(b.kind), prColor(b.prio));
+          return pabar(b.rel, b.dur, "fut", `#${b.id} ${kl(b.kind)} · ${b.model} · prio ${b.prio} · старт через ${b.rel} с · ~${b.dur} с`, b.dur >= 10 ? kl(b.kind) : "", prColor(b.prio));
         }).join("");
-        const fut = ch.chain.map(b=>{
-          if (b.running) return pabar(-b.elapsed, b.elapsed + b.dur, "run", `${b.kind}${b.model ? " на " + b.model : ""} — идёт ${b.elapsed} с, осталось ~${b.dur} с`, "▶ " + b.kind, prColor(b.prio));
-          return pabar(b.t0, b.dur, "fut", `${b.kind} · prio ${b.prio} · старт через ${b.t0} с · ~${b.dur} с`, b.dur >= 8 ? b.dur + "с" : "", prColor(b.prio));
-        }).join("");
-        return `<div class="plan-ch"><span class="plan-lab">${c.name} · ${ch.ex.replace("_"," ")}</span><div class="plan-bars abs"><div class="plan-tick mid"></div>${past}${fut}</div><span class="plan-t0">${ch.chain.length ? "→" + fmt(ch.chain.reduce((a,b)=>a+b.dur,0)) : ""}</span></div>`;
-      }).join("");
+      const segs = [...past.map(b=>({s:b.rel, e:b.rel+b.dur, m:(b.model||kl(b.kind)).toLowerCase()})),
+                    ...items.map(b=>({s:b.rel, e:b.rel+b.dur, m:(b.model||kl(b.kind)).toLowerCase()}))].sort((a,b)=>a.s-b.s);
+      let mk = "", prev = null;
+      for (const g of segs) {
+        if (prev && g.m !== prev.m && Math.abs(g.s - prev.e) > 0.3) mk += `<div class="pmark" style="left:${pctf(g.s).toFixed(2)}%" title="смена модели → ${esc(g.m)}"></div>`;
+        prev = g;
+      }
+      return `<div class="plan-ch"><span class="plan-lab">${c.name}</span><div class="plan-bars abs"><div class="plan-tick mid"></div>${mk}${bars}</div><span class="plan-t0">${P.total ? "→" + fmt(P.total) : ""}</span></div>`;
     }).join("");
 
   document.getElementById("log").innerHTML =

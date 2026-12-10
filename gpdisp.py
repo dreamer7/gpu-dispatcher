@@ -802,6 +802,7 @@ def ui_status():
     # Цепочки исполнителей независимы (gate/tts идут параллельно llm_pool, если VRAM позволяет).
     EX_CARD = {"llm_pool": "gpu0", "compress_gate": "gpu0", "tts_qwen": "gpu0", "img_480": "gpu1"}
     WINDOW_S = 120  # шкала плана: от -120 с (минувшее) до +120 с (план), оператор 10.12
+    run67 = cur(("compress_gate", "llm_pool", "tts_qwen")); run48 = cur(("img_480",))
     # недавнее (минувшее окно): завершённые/фейлы/отменённые за последние WINDOW_S секунд
     past = {"gpu0": [], "gpu1": []}
     try:
@@ -820,35 +821,56 @@ def ui_status():
         con.close()
     except Exception:
         pass
-    plan = {"gpu0": [], "gpu1": []}
-    for ex in ("llm_pool", "compress_gate", "tts_qwen", "img_480"):
-        js = [(k, j) for k, j in STATE["jobs"].items()
-              if j["ex"] == ex and j["state"] in ("running", "queued", "delayed")]
-        js.sort(key=lambda x: (0 if x[1]["state"] == "running" else 1,
-                               x[1].get("prio", KINDS[x[1]["kind"]]["prio"]), x[0]))
-        off = 0.0; chain = []
-        for k, j in js[:6]:
-            pr = j.get("prio", KINDS[j["kind"]]["prio"])
-            if j["state"] == "running":
-                left = max(0.0, j["est_end"] - now)
-                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=0, dur=round(left),
-                                  elapsed=round(now - j["t0"], 2), running=True, model=_short_model(j.get("model", ""))))
-                off = left
-            else:
-                d = STATE["ema"].get(j["kind"] + ":" + j["ex"]) or KINDS[j["kind"]].get("dur", 15)
-                chain.append(dict(id=k, kind=j["kind"], prio=pr, t0=round(off), dur=round(d, 2), running=False))
-                off += d
-        pl = [x for x in past[EX_CARD[ex]] if x["ex"] == ex]
-        plan[EX_CARD[ex]].append(dict(ex=ex, chain=chain, past=pl))  # пустые тоже: ряды не скачут
-    run67 = cur(("compress_gate", "llm_pool", "tts_qwen")); run48 = cur(("img_480",))
+    def _guess_model(kind):  # для предсказания свап-меток у задач в очереди
+        if kind == "compress": return "llmlingua-2"
+        if kind == "tts": return "qwen3-tts"
+        if kind == "stt": return "whisper-v3-turbo"
+        if kind.startswith("img"): return "sdxl-lightning-4step"
+        if kind == "vision": return "Qwen3VL-8B-Instruct"
+        lm = STATE.get("llm_last")
+        return _short_model(os.path.basename(str(lm))) if lm else "MiniCPM5-15B"
+    # одна шкала на карту (оператор 10.12): минувшее слева, бегущее по центру, план справа;
+    # метка-штрих там, где соседние сегменты идут на разных моделях (свап)
+    plan = {}
+    for card, exes, run in (("gpu0", ("llm_pool", "compress_gate", "tts_qwen"), run67),
+                            ("gpu1", ("img_480",), run48)):
+        items = []
+        if run:
+            jr = STATE["jobs"].get(run["id"]) or {}
+            pr = jr.get("prio") or KINDS.get(run["kind"], {}).get("prio", 50)
+            elapsed, left = run["elapsed"], run["left"]
+            items.append(dict(id=run["id"], kind=run["kind"], prio=pr, rel=-elapsed,
+                              dur=round(elapsed + left, 2), running=True, model=run.get("model")))
+        q = [(k, j) for k, j in STATE["jobs"].items() if j["ex"] in exes and j["state"] in ("queued", "delayed")]
+        q.sort(key=lambda x: (x[1].get("prio", KINDS[x[1]["kind"]]["prio"]), str(x[0])))
+        off = run["left"] if run else 0.0
+        for k, j in q[:8]:
+            d = STATE["ema"].get(j["kind"] + ":" + j["ex"]) or KINDS[j["kind"]].get("dur", 15)
+            items.append(dict(id=k, kind=j["kind"], prio=j.get("prio", KINDS[j["kind"]]["prio"]),
+                              rel=round(off, 1), dur=round(d, 2), running=False, model=_guess_model(j["kind"])))
+            off += d
+        past[card].sort(key=lambda x: x["rel"])
+        plan[card] = dict(items=items, past=past[card],
+                          total=round(sum(x["dur"] for x in items if not x["running"]), 1))
     paused = os.path.exists(PAUSE_FILE_6700)
+    # источник загрузки (оператор 10.12): счётчик amdgpu gpu_busy_percent врёт — залипает на 99 в простое
+    # (проверено: не меняется даже при SIGSTOP всех владельцев рендер-нод). Когда задача идёт —
+    # sysfs честный; в простое — процент по мощности (пороги в gpdisp.json busy_power).
+    pw67 = fans.get("card2", {}).get("pow_w") or 0
+    pw48 = fans.get("card1", {}).get("pow_w") or 0
+    _bp = CFG.get("busy_power", {})
+    def _pw_pct(pw, card):
+        c = _bp.get(card) or {"gpu0": {"idle": 42, "peak": 200}, "gpu1": {"idle": 20, "peak": 110}}[card]
+        return max(0, min(100, int(round((pw - c["idle"]) / (c["peak"] - c["idle"]) * 100))))
+    busy67 = _num(GPU6700_BUSY) if run67 else _pw_pct(pw67, "gpu0")
+    busy48 = _num(GPU480_BUSY) if run48 else _pw_pct(pw48, "gpu1")
     cards = [
         dict(id="gpu0", name="RX 6700", vram_used=max(0, u67) // 1048576, vram_total=t67 // 1048576,
-             busy=_num(GPU6700_BUSY), state="paused" if (paused and run67) else ("run" if run67 else "idle"),
+             busy=busy67, state="paused" if (paused and run67) else ("run" if run67 else "idle"),
              cur=run67, plan=plan["gpu0"], fan=fans.get("card2", dict(rpm=0, pct=0)),
              temp_c=fans.get("card2", {}).get("temp_c"), power_w=fans.get("card2", {}).get("pow_w")),
         dict(id="gpu1", name="RX 480", vram_used=max(0, u48) // 1048576, vram_total=t48 // 1048576,
-             busy=_num(GPU480_BUSY), state="run" if run48 else "idle",             cur=run48, plan=plan["gpu1"], fan=fans.get("card1", dict(rpm=0, pct=0)),
+             busy=busy48, state="run" if run48 else "idle",             cur=run48, plan=plan["gpu1"], fan=fans.get("card1", dict(rpm=0, pct=0)),
              temp_c=fans.get("card1", {}).get("temp_c"), power_w=fans.get("card1", {}).get("pow_w")),
     ]
     # пул моделей 6700: swap running + гейт + tts; статусы run/wake/sleep/idle
@@ -1057,6 +1079,10 @@ class H(BaseHTTPRequestHandler):
             try: model = json.loads(raw).get("model")
             except Exception: pass
             if model: STATE["jobs"][jid]["model"] = os.path.basename(str(model))
+            # mem0-экстракторы (MiniCPM5/gemma/Ornith через прокси) — это НЕ vision: переклейка
+            # kind в episodes, чтобы в истории и плане шли своим классом (оператор 10.12)
+            if kind == "vision" and not bkind and any(s in str(model) for s in ("MiniCPM5", "gemma-4", "Ornith")):
+                kind = "episodes"; STATE["jobs"][jid]["kind"] = kind
             if ex == "llm_pool":
                 if STATE.get("swap_paused"):
                     swap_resume(); STATE["swap_paused"] = False
