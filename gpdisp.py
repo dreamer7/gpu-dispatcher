@@ -329,6 +329,54 @@ ENDPOINT_BY_EXEC = {"compress_gate": GATE, "llm_pool": SWAP,
 # (у llama-swap нет API выгрузки) — освобождаем VRAM под гейт. TTS Piper (русские голоса).
 CPU_EVICT_MODEL = CPU_SPARE_MODEL
 DB = os.path.expanduser("~/gpu-dispatcher/gpdisp.db")
+ACQ_LOG = os.path.expanduser("~/gpu-dispatcher/acquire_log.jsonl")
+GATE_LOG = os.path.expanduser("~/gate_stats.jsonl")  # пишет gate_server.py при каждом реальном сжатии
+
+def _read_jsonl(fp, since=0):
+    out = []
+    try:
+        with open(fp) as f:
+            for ln in f:
+                try:
+                    e = json.loads(ln)
+                    if e.get("ts", 0) >= since:
+                        out.append(e)
+                except Exception:
+                    pass
+    except FileNotFoundError:
+        pass
+    return out
+
+def comp_stats():
+    """статистика компрессий за сегодня (+05): попытки acquire, реально сжатия гейта,
+    процент 'гейт выполнил', средние время/рейт, последние 10 и журнал неудач (причина/действие)."""
+    d0 = int((time.time() + 5 * 3600) // 86400) * 86400 - 5 * 3600
+    now = time.time()
+    acq = sorted(_read_jsonl(ACQ_LOG, d0), key=lambda e: e["ts"])
+    gate = sorted(_read_jsonl(GATE_LOG, d0), key=lambda e: e["ts"])
+    used = set(); done = []; fails = []
+    for a in acq:
+        if not a.get("ok"):
+            fails.append({"ts": a["ts"], "src": a.get("src", "?"),
+                          "reason": "acquire: " + (a.get("note") or f"отказ за {a.get('waited_s', 0)} с"),
+                          "action": "ушла в фоллбэк"})
+            continue
+        gi = next((i for i, e in enumerate(gate) if i not in used and a["ts"] <= e["ts"] <= a["ts"] + 600), None)
+        if gi is None:
+            if now - a["ts"] > 600:
+                fails.append({"ts": a["ts"], "src": a.get("src", "?"),
+                              "reason": "гейт не вернул сжатие", "action": "ушла в фоллбэк"})
+        else:
+            used.add(gi); done.append(gate[gi])
+    return {"date": time.strftime("%d.%m", time.gmtime(now + 5 * 3600)),
+            "attempts": len(acq), "done": len(done),
+            "pct": round(100 * len(done) / len(acq)) if acq else None,
+            "avg_s": round(sum(e["ms"] for e in done) / len(done) / 1000.0, 1) if done else 0,
+            "avg_ratio": round(sum(e["ratio"] for e in done) / len(done), 2) if done else 0,
+            "chars_today": sum(e.get("chars", 0) for e in done),
+            "last": [{k: e.get(k) for k in ("ts", "ratio", "ms", "chars", "out", "wake_ms", "rate")}
+                     for e in sorted(done, key=lambda x: x["ts"], reverse=True)[:10]],
+            "fails": sorted(fails, key=lambda x: x["ts"], reverse=True)[:10]}
 _GC = CFG.get("gc", {})
 GC_QUEUED_S = int(_GC.get("queued_max_age_s", 600))
 GC_RUNNING_S = int(_GC.get("running_max_age_s", 900))
@@ -833,6 +881,8 @@ class H(BaseHTTPRequestHandler):
                 for q in kv.split("&"):
                     if q.startswith("limit="): n = int(q[6:12])
             self._send(200, history_list(n))
+        elif self.path.startswith("/comp_stats"):
+            self._send(200, comp_stats())
         elif self.path.startswith("/status"):
             st = probe(); queues = {}
             for ex in ("compress_gate", "llm_pool", "tts_qwen", "img_480"):
@@ -906,7 +956,14 @@ class H(BaseHTTPRequestHandler):
             else: self._send(400, {"error": "only queued jobs can be reprio'd"})
         elif p == "/gate/acquire":
             b = self._body() if int(self.headers.get("Content-Length") or 0) else {}
-            self._send(200, ensure_gate_ready(b.get("max_wait", 90)))
+            res = ensure_gate_ready(b.get("max_wait", 90))
+            try:  # журнал попыток компрессии: ok/refused + причина + источник (статистика UI, 10.12)
+                with open(ACQ_LOG, "a") as f:
+                    f.write(json.dumps({"ts": int(time.time()), "ok": bool(res.get("ok")),
+                                        "waited_s": res.get("waited_s", 0), "note": res.get("note", ""),
+                                        "src": str(b.get("src", "?"))}) + "\n")
+            except Exception: pass
+            self._send(200, res)
         elif p == "/gate/release":
             self._send(200, release_gate())
         elif p.startswith("/proxy/"):

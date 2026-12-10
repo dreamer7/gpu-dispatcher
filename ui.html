@@ -152,6 +152,11 @@ padding:0;margin-bottom:6px;background:rgba(17,24,39,.5);overflow:hidden}
   <div class="hist" id="hist"></div>
 </div>
 <div class="panel log-panel">
+  <h2 style="display:flex;justify-content:space-between;align-items:center">Компрессии · <span id="compDate" style="text-transform:none;font-weight:normal;color:var(--dim)">сегодня</span>
+  <span id="compSum" style="font-weight:normal;font-size:10.5px;color:var(--dim)">…</span></h2>
+  <div class="log" id="compList" style="max-height:132px"></div>
+</div>
+<div class="panel log-panel">
   <h2>Лог обращений к диспетчеру</h2>
   <div class="log" id="log"></div>
 </div>
@@ -275,6 +280,19 @@ async function tick(){
 
   document.getElementById("log").innerHTML =
     s.events.slice().reverse().map(e=>`<div>${new Date(e.t*1000).toTimeString().slice(0,8)}  ${esc(e.msg)}</div>`).join("");
+
+  // статистика компрессий за сегодня (данные /comp_stats: acquire-попытки + реальные сжатия гейта)
+  try {
+    const cs = await (await fetch("/comp_stats")).json();
+    document.getElementById("compDate").textContent = cs.date;
+    document.getElementById("compSum").textContent =
+      `всего ${cs.attempts} · гейт выполнил ${cs.done}${cs.pct != null ? " (" + cs.pct + "%)" : ""} · среднее ${cs.avg_s} с · сжатие ×${cs.avg_ratio}`;
+    const kk = n => n >= 1000 ? Math.round(n / 1000) + "K" : String(n);
+    document.getElementById("compList").innerHTML =
+      ((cs.last || []).map(e=>`<div><span style="color:#10b981">${hhmm(e.ts)}  ×${e.ratio}  ${fmt(Math.round(e.ms/1000))}с  ${kk(e.chars)}→${kk(e.out)} симв${e.wake_ms ? "  (wake " + e.wake_ms + "мс)" : ""}</span></div>`).join("")
+       + (cs.fails || []).map(e=>`<div><span style="color:#ef4444">${hhmm(e.ts)}  ${esc(e.src)} — ${esc(e.reason)} — ${esc(e.action)}</span></div>`).join(""))
+      || "сегодня обращений не было";
+  } catch {}
 }
 tick(); setInterval(tick, 2000);
 let vramShow = false;  // блок «хватит ли VRAM» свёрнут, пока не ткни кнопку (оператор 10.12)
