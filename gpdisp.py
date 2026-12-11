@@ -216,7 +216,9 @@ def kv_save(model):
     try:
         r = json.loads(http(u + "/slots/0?action=save", data=json.dumps({"filename": kv_file(model)}).encode(), tmo=60))
         n = r.get("n_saved", 0)
-        if n: STATE["kv_pending"] = model
+        if n:
+            STATE["kv_pending"] = model
+            STATE.setdefault("kv_saved_set", set()).add(model)
         return n > 0
     except Exception as e:
         ev(f"kv_save fail: {e}"); return False
@@ -1151,6 +1153,20 @@ class H(BaseHTTPRequestHandler):
                             time.sleep(0.5)
                     except Exception as e:
                         ev(f"proxy pre-unload fail: {e}")
+                    def _warm_and_restore(m=model):
+                        # прогреть новое чадo (llama-swap поднимет его на 1-токенном запросе)
+                        # и вернуть KV-чекпойнт ДО фактического запроса — иначе префилл платится
+                        # с нуля прямо на живой картинке (оператор 11.12)
+                        if m not in STATE.get("kv_saved_set", set()): return
+                        try:
+                            http(SWAP + "/v1/chat/completions", data=json.dumps({
+                                "model": m, "messages": [{"role": "user", "content": "ok"}],
+                                "max_tokens": 1,
+                                "chat_template_kwargs": {"enable_thinking": False}}).encode(), tmo=300)
+                            kv_restore(m)
+                        except Exception as e:
+                            ev(f"proxy warm-before-switch fail: {e}")
+                    _warm_and_restore()
             try:
                 out = http_retry(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
                 if raw and ckey: cache_put(ckey, out)
