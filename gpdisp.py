@@ -1135,6 +1135,17 @@ class H(BaseHTTPRequestHandler):
             # kind=mem0 для истории и плана (оператор 10.12: не различить cron-эпизоды и плагин — пишем mem0)
             if kind == "vision" and not bkind and any(s in str(model) for s in ("MiniCPM5", "gemma-4", "Ornith")):
                 kind = "mem0"; STATE["jobs"][jid]["kind"] = kind
+            # гибридно-thinking MiniCPM: без флага ответ уходит в reasoning_content и съедает
+            # время пачки (vision-батч 10 фото = 282 с thinking-ридинга, оператор 12.12) —
+            # инжектим enable_thinking:false в пересылаемое тело; ключ дедупа (ckey) остаётся
+            # по клиентскому raw, явный chat_template_kwargs клиента не перетираем.
+            if ex == "llm_pool" and model and "MiniCPM" in str(model):
+                try:
+                    bj = json.loads(raw)
+                    if isinstance(bj, dict) and "chat_template_kwargs" not in bj:
+                        bj["chat_template_kwargs"] = {"enable_thinking": False}
+                        raw = json.dumps(bj).encode()
+                except Exception: pass
             if ex == "llm_pool":
                 if STATE.get("swap_paused"):
                     swap_resume(); STATE["swap_paused"] = False
