@@ -22,7 +22,7 @@ API (порт DISP_PORT=8090):
   POST /proxy/<exec>/<path...>  — прозрачный forward + авто-учёт длительности
   GET  /events                  — ring-лог решений
 """
-import json, os, re, sqlite3, subprocess, threading, time, urllib.error, urllib.request
+import json, os, re, hashlib, sqlite3, subprocess, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DISP_PORT = 8090
@@ -491,6 +491,23 @@ def http_retry(url, data=None, tmo=120, tries=3, pause=6):
                 ev(f"upstream недоступен ({str(e)[:60]}) — ретрай {k+1}/{tries-1}")
                 time.sleep(pause); continue
             raise
+
+# Дедуп идентичных proxy-запросов (оператор 11.12: прерванные туны регенерируют тот же
+# image-запрос → повторная загрузка GPU). Ключ = blake2s тела; hitting ответ отдаём
+# из кэша без билета и без GPU. TTL 1 ч, LRU-кап 200.
+CACHE = {}
+CACHE_TTL = 3600
+def cache_get(raw):
+    k = hashlib.blake2s(raw, digest_size=16).hexdigest()
+    v = CACHE.get(k)
+    if v and time.time() - v[0] < CACHE_TTL:
+        return v[1], k, int(time.time() - v[0])
+    return None, k, 0
+def cache_put(k, out):
+    if len(CACHE) > 200:
+        for kk in sorted(CACHE, key=lambda x: CACHE[x][0])[:60]:
+            CACHE.pop(kk, None)
+    CACHE[k] = (time.time(), out)
 
 def probe():
     """карта/резиденты — ground truth по ps и /sys, как в swap_guard v2."""
@@ -1090,6 +1107,12 @@ class H(BaseHTTPRequestHandler):
                                                         "tts_qwen": "tts", "llm_pool": "vision",
                                                         "whisper_480": "stt"}[ex]
             n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
+            ckey = None
+            if raw:  # GET-без-тела не кэшируем
+                cached, ckey, age = cache_get(raw)
+                if cached:
+                    ev(f"proxy dedup {ex}: идентичный запрос {age} с назад — отвечаю из кэша, GPU не трогал")
+                    return self._send_bytes(200, cached, "audio/wav" if cached[:4] == b"RIFF" else "application/json")
             if not admit(ex, KINDS[kind]["prio"]):
                 return self._send(429, {"error": "pool busy with heavier jobs", "pool": EXEC_POOL[ex]})
             if ex == "tts_qwen":
@@ -1130,6 +1153,7 @@ class H(BaseHTTPRequestHandler):
                         ev(f"proxy pre-unload fail: {e}")
             try:
                 out = http_retry(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
+                if raw and ckey: cache_put(ckey, out)
                 if ex == "llm_pool" and model:
                     STATE["llm_last"] = model
                     threading.Thread(target=kv_save, args=(model,), daemon=True).start()
