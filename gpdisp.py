@@ -408,6 +408,7 @@ def free_vram_for(need_bytes=3_200_000_000):
     prev = STATE.get("llm_last")
     if not prev: return
     try:
+        kv_save(prev)  # KV-чекпойнт ДО выгрузки: иначе чado умирает и сейв ловит Errno 111 (оператор 11.12)
         http(SWAP + "/api/models/unload", data=json.dumps({"model_id": prev}).encode(), tmo=15)
         ev(f"vram: пред-выгрузка {os.path.basename(prev)} (свободно {int(10_720_641_024-used)//1048576}->{(10_720_641_024-used)//1048576}+ MiB needing {need_bytes//1048576})")
         for _ in range(20):
@@ -472,6 +473,24 @@ def http(url, data=None, tmo=120, method=None):
     if data: req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=tmo) as r:
         return r.read()
+
+def http_retry(url, data=None, tmo=120, tries=3, pause=6):
+    """upstream-вызов с ретраями на преходящие отказы свап-окна (llama-swap грузит модель:
+    500/502/503, 429 у TTS-чада, connection refused сразу после unload). Длительный socket
+    timeout НЕ ретраим — это рабочий запрос, а не окно свапа (оператор 11.12, кейсы #268-271)."""
+    for k in range(tries):
+        try:
+            return http(url, data=data, tmo=tmo)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503, 504) and k < tries - 1:
+                ev(f"upstream {e.code} на {url.rsplit('/', 2)[-2:]} — ретрай {k+1}/{tries-1}")
+                time.sleep(pause); continue
+            raise
+        except urllib.error.URLError as e:
+            if k < tries - 1 and "timed out" not in str(e):
+                ev(f"upstream недоступен ({str(e)[:60]}) — ретрай {k+1}/{tries-1}")
+                time.sleep(pause); continue
+            raise
 
 def probe():
     """карта/резиденты — ground truth по ps и /sys, как в swap_guard v2."""
@@ -1099,6 +1118,8 @@ class H(BaseHTTPRequestHandler):
                 prev = STATE.get("llm_last")
                 if model and prev and prev != model:
                     try:
+                        if kv_save(prev):
+                            ev(f"proxy: KV {os.path.basename(prev)} спасён перед выгрузкой")
                         http(SWAP + "/api/models/unload", data=json.dumps({"model_id": prev}).encode(), tmo=15)
                         ev(f"proxy: пред-выгрузка {os.path.basename(prev)} под {os.path.basename(model)}")
                         for _ in range(20):
@@ -1108,7 +1129,7 @@ class H(BaseHTTPRequestHandler):
                     except Exception as e:
                         ev(f"proxy pre-unload fail: {e}")
             try:
-                out = http(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
+                out = http_retry(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
                 if ex == "llm_pool" and model:
                     STATE["llm_last"] = model
                     threading.Thread(target=kv_save, args=(model,), daemon=True).start()
@@ -1127,7 +1148,7 @@ class H(BaseHTTPRequestHandler):
                     try:
                         if STATE.get("kv_pending") and model == STATE.get("kv_pending"):
                             kv_restore(model)
-                        out = http(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
+                        out = http_retry(f"{ENDPOINT_BY_EXEC[ex]}/{rest}", data=raw, tmo=900)
                         STATE["llm_last"] = model
                         threading.Thread(target=kv_save, args=(model,), daemon=True).start()
                         mark(jid, "done", est_ms=int((time.time() - t0) * 1000))
