@@ -544,6 +544,7 @@ def gc_running():
     now = time.time()
     for j in STATE["jobs"].values():
         if j["state"] == "running" and now - j.get("est_end", j["t0"]) > GC_RUNNING_S:
+            if j.get("t_start"): j["dur"] = round(now - j["t_start"], 2)
             j["state"] = "expired"; _journal(str([k for k, v in STATE["jobs"].items() if v is j][0]), j)
             preempt_release(str([k for k, v in STATE["jobs"].items() if v is j][0]))
             ev(f"running job {j['kind']} просрочен и снят с учёта")
@@ -613,6 +614,9 @@ def mark(jid, state, est_ms=None):
             key = j["kind"] + ":" + j["ex"]
             prev = STATE["ema"].get(key)
             STATE["ema"][key] = real if prev is None else prev * 0.7 + real * 0.3
+        # оператор 12.12: история/план показывали одну и ту же оценку (dur из est при приёме);
+        # по done перебиваем dur замером t_start→now — колонка «время» становится реальной
+        if j.get("t_start"): j["dur"] = round(now - j["t_start"], 2)
         j["state"] = "done"
         preempt_release(jid)
     _journal(jid, j)
@@ -1211,7 +1215,9 @@ class H(BaseHTTPRequestHandler):
                         e = e2
                 if not replayed:
                     mark(jid, "done", est_ms=int((time.time() - t0) * 1000))
-                    j = STATE["jobs"][jid]; j["state"] = "failed"; STATE["errs"][jid] = str(e)[:200]
+                    j = STATE["jobs"][jid];
+                    if j.get("t_start"): j["dur"] = round(time.time() - j["t_start"], 2)
+                    j["state"] = "failed"; STATE["errs"][jid] = str(e)[:200]
                     _journal(jid, j, str(e)[:200]); ev(f"proxy {ex} job {jid} FAILED: {str(e)[:120]}")
                     self._send(502, {"error": str(e)})
         else: self._send(404, {"error": "nf"})
